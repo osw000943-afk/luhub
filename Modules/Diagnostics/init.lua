@@ -22,7 +22,9 @@ end
 local function udim2(xScale, xOffset, yScale, yOffset)
 	if type(UDim2) == "table" and type(UDim2.new) == "function" then
 		local ok, value = pcall(UDim2.new, xScale, xOffset, yScale, yOffset)
-		if ok then return value end
+		if ok then
+			return value
+		end
 	end
 	return { X = { Scale = xScale, Offset = xOffset }, Y = { Scale = yScale, Offset = yOffset } }
 end

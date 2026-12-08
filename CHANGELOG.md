@@ -21,6 +21,11 @@
 - Asset integration with fallback support
 - Unit test suite
 
+### Fixed
+- Home/init.lua: Added missing `udim2` helper function; Card size/position props now resolve correctly
+- Quest/init.lua, Sea/init.lua, Weapons/init.lua, Fruits/init.lua, Diagnostics/init.lua: Added missing `udim2` helper function; Label position props now resolve correctly
+- All 6 files with undefined `udim2`/`udim` global references resolved
+
 ### Changed
 - Replaced any v5 monolithic structure with modular multi-file design
 - All data records now carry `verified`, `source`, and `lastUpdated` metadata

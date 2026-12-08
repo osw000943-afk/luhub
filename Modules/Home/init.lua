@@ -10,6 +10,16 @@ local function textOf(value)
 	return tostring(value)
 end
 
+local function udim2(xScale, xOffset, yScale, yOffset)
+	if type(UDim2) == "table" and type(UDim2.new) == "function" then
+		local ok, value = pcall(UDim2.new, xScale, xOffset, yScale, yOffset)
+		if ok then
+			return value
+		end
+	end
+	return nil
+end
+
 local function call(object, method, ...)
 	if type(object) ~= "table" or type(object[method]) ~= "function" then
 		return nil

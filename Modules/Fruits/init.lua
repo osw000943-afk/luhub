@@ -43,6 +43,16 @@ local function call(object, method, ...)
 	return table.unpack(results, 2, results.n)
 end
 
+local function udim2(xScale, xOffset, yScale, yOffset)
+	if type(UDim2) == "table" and type(UDim2.new) == "function" then
+		local ok, value = pcall(UDim2.new, xScale, xOffset, yScale, yOffset)
+		if ok then
+			return value
+		end
+	end
+	return nil
+end
+
 function Fruits.new(context)
 	context = context or {}
 	local self = {}

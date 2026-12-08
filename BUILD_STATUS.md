@@ -137,6 +137,15 @@ them in Settings or directly in config under `assets.menu` and
    community-estimated and marked `verified = false`. Do not treat as factual
    game data.
 
+## Resolved Issues (v6.0.0)
+
+- **Home/init.lua**: Added missing `udim2` helper function; `UDim2.new` calls
+  for Card size/position now resolve correctly.
+- **Quest/init.lua, Sea/init.lua, Weapons/init.lua, Fruits/init.lua,
+  Diagnostics/init.lua**: Added missing `udim2` helper function; `UDim2.new`
+  calls for Label position now resolve correctly.
+- All 6 files with undefined `udim2`/`udim` global references fixed.
+
 ## Next Steps
 
 1. Import PNG assets into Roblox Studio and configure `rbxassetid://` values
