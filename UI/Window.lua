@@ -1,0 +1,539 @@
+local Header = require(script.Parent.Header)
+local Sidebar = require(script.Parent.Sidebar)
+
+local Window = {}
+
+local function configGet(context, path, fallback)
+	local config = context and context.config
+	if type(config) ~= "table" or type(config.Get) ~= "function" then
+		return fallback
+	end
+	local ok, value = pcall(config.Get, config, path)
+	if ok and value ~= nil then
+		return value
+	end
+	return fallback
+end
+
+local function create(className)
+	if type(Instance) ~= "table" or type(Instance.new) ~= "function" then
+		return nil
+	end
+	local ok, instance = pcall(Instance.new, className)
+	if ok then
+		return instance
+	end
+	return nil
+end
+
+local function rgb(r, g, b)
+	if type(Color3) == "table" and type(Color3.new) == "function" then
+		local ok, value = pcall(Color3.new, r, g, b)
+		if ok then
+			return value
+		end
+	end
+	return { R = r, G = g, B = b }
+end
+
+local function themeColor(context, key, fallback)
+	local theme = context and context.ui and context.ui.theme
+	if type(theme) == "table" and type(theme.Get) == "function" then
+		local ok, value = pcall(theme.Get, theme, key)
+		if ok and value ~= nil then
+			return value
+		end
+	end
+	return fallback
+end
+
+local function udim2(xScale, xOffset, yScale, yOffset)
+	if type(UDim2) == "table" and type(UDim2.new) == "function" then
+		local ok, value = pcall(UDim2.new, xScale, xOffset, yScale, yOffset)
+		if ok then
+			return value
+		end
+	end
+	return { X = { Scale = xScale, Offset = xOffset }, Y = { Scale = yScale, Offset = yOffset } }
+end
+
+local function udim(scale, offset)
+	if type(UDim) == "table" and type(UDim.new) == "function" then
+		local ok, value = pcall(UDim.new, scale, offset)
+		if ok then
+			return value
+		end
+	end
+	return { Scale = scale, Offset = offset }
+end
+
+local function setProp(instance, property, value)
+	if instance == nil then
+		return false
+	end
+	return pcall(function()
+		instance[property] = value
+	end)
+end
+
+local function getProp(instance, property)
+	if instance == nil then
+		return nil
+	end
+	local ok, value = pcall(function()
+		return instance[property]
+	end)
+	if ok then
+		return value
+	end
+	return nil
+end
+
+local function enumValue(groupName, name)
+	if type(Enum) == "table" and type(Enum[groupName]) == "table" then
+		local value = Enum[groupName][name]
+		if value ~= nil then
+			return value
+		end
+	end
+	return name
+end
+
+local function readPart(value, path, fallback)
+	if value == nil then
+		return fallback
+	end
+	local current = value
+	for _, key in ipairs(path) do
+		if type(current) ~= "table" and (type(current) ~= "userdata") then
+			return fallback
+		end
+		local ok, nextValue = pcall(function()
+			return current[key]
+		end)
+		if not ok or nextValue == nil then
+			return fallback
+		end
+		current = nextValue
+	end
+	return type(current) == "number" and current or fallback
+end
+
+function Window.new(context)
+	context = context or {}
+	local self = {}
+	self.context = context
+	self.frames = {}
+	self.connections = {}
+	self.open = false
+	self.minimized = false
+	self.destroyed = false
+	self.drag = { active = false, candidate = false, pointer = nil, position = nil }
+	self.width = 900
+	self.height = 560
+
+	local function track(instance)
+		if instance == nil then
+			return instance
+		end
+		local cleanup = context.cleanup
+		if type(cleanup) == "table" and type(cleanup.TrackInstance) == "function" then
+			pcall(cleanup.TrackInstance, cleanup, "UI", instance)
+		end
+		return instance
+	end
+
+	local function connect(signal, callback)
+		if type(signal) ~= "table" or type(signal.Connect) ~= "function" then
+			return nil
+		end
+		local ok, connection = pcall(signal.Connect, signal, callback)
+		if not ok or connection == nil then
+			return nil
+		end
+		table.insert(self.connections, connection)
+		local cleanup = context.cleanup
+		if type(cleanup) == "table" and type(cleanup.TrackConnection) == "function" then
+			pcall(cleanup.TrackConnection, cleanup, "UI", connection)
+		end
+		return connection
+	end
+
+	local function playAnimation(name, instance, ...)
+		local animation = context.ui and context.ui.animation
+		if type(animation) == "table" and type(animation[name]) == "function" then
+			pcall(animation[name], animation, instance, ...)
+		end
+	end
+
+	function self:UpdateLayout()
+		if self.destroyed then
+			return
+		end
+		local scale = 1
+		local portrait = false
+		local mobile = context.ui and context.ui.mobile
+		if type(mobile) == "table" then
+			if type(mobile.GetScale) == "function" then
+				local ok, value = pcall(mobile.GetScale, mobile)
+				if ok then
+					scale = tonumber(value) or 1
+				end
+			end
+			if type(mobile.IsPortrait) == "function" then
+				local ok, value = pcall(mobile.IsPortrait, mobile)
+				portrait = ok and value == true
+			end
+		end
+		scale = tonumber(scale) or 1
+		if scale <= 0 then
+			scale = 1
+		end
+		self.width = math.floor((portrait and 420 or 900) * scale)
+		self.height = math.floor((portrait and 640 or 560) * scale)
+		local sidebarWidth = math.floor((portrait and 150 or 200) * scale)
+		local headerHeight = math.floor(56 * scale)
+		local mainHeight = self.minimized and headerHeight or self.height
+
+		setProp(self.mainFrame, "Size", udim2(0, self.width, 0, mainHeight))
+		setProp(self.mainFrame, "Position", udim2(0.5, -self.width / 2, 0.5, -mainHeight / 2))
+		if self.header then
+			setProp(self.header:GetFrame(), "Size", udim2(1, 0, 0, headerHeight))
+		end
+		if self.sidebar then
+			setProp(self.sidebar:GetFrame(), "Size", udim2(0, sidebarWidth, 1, -headerHeight))
+			setProp(self.sidebar:GetFrame(), "Position", udim2(0, 0, 0, headerHeight))
+		end
+		setProp(self.contentContainer, "Size", udim2(1, -sidebarWidth, 1, -headerHeight))
+		setProp(self.contentContainer, "Position", udim2(0, sidebarWidth, 0, headerHeight))
+		for _, entry in pairs(self.frames) do
+			setProp(entry.frame, "CanvasSize", udim2(0, 0, 1, 0))
+			setProp(entry.frame, "ScrollBarThickness", math.floor(6 * scale))
+		end
+	end
+
+	function self:Mount(parent)
+		if self.destroyed then
+			return self
+		end
+		if parent == nil then
+			local services = context.services
+			local player = type(services) == "table" and services.LocalPlayer or nil
+			if player ~= nil then
+				local ok, playerGui = pcall(function()
+					return player.PlayerGui
+				end)
+				if ok then
+					parent = playerGui
+				end
+			end
+		end
+		if parent ~= nil then
+			setProp(self.screenGui, "Parent", parent)
+		end
+		return self
+	end
+
+	function self:GetScreenGui()
+		return self.screenGui
+	end
+
+	function self:GetHeaderFrame()
+		return self.header and self.header:GetFrame() or nil
+	end
+
+	function self:GetSidebarFrame()
+		return self.sidebar and self.sidebar:GetFrame() or nil
+	end
+
+	function self:GetContentFrame(tabId)
+		if self.destroyed then
+			return nil
+		end
+		local id = tostring(tabId)
+		for key, entry in pairs(self.frames) do
+			if key ~= id then
+				setProp(entry.frame, "Visible", false)
+			end
+		end
+		local entry = self.frames[id]
+		if not entry then
+			local frame = create("ScrollingFrame") or create("Frame")
+			if frame == nil then
+				return nil
+			end
+			track(frame)
+			setProp(frame, "Name", "Content_" .. id)
+			setProp(frame, "BackgroundTransparency", 1)
+			setProp(frame, "Size", udim2(1, 0, 1, 0))
+			setProp(frame, "Position", udim2(0, 0, 0, 0))
+			setProp(frame, "CanvasSize", udim2(0, 0, 1, 0))
+			setProp(frame, "ScrollBarThickness", 6)
+			setProp(frame, "Parent", self.contentContainer)
+			entry = { frame = frame }
+			self.frames[id] = entry
+		end
+		setProp(entry.frame, "Visible", true)
+		return entry.frame
+	end
+
+	function self:SetTitle(value)
+		if self.header then
+			self.header:SetTitle(value)
+		end
+		return self
+	end
+
+	function self:SetVersion(value)
+		if self.header then
+			self.header:SetVersion(value)
+		end
+		return self
+	end
+
+	function self:Open()
+		if self.destroyed then
+			return false
+		end
+		self.open = true
+		setProp(self.screenGui, "Enabled", true)
+		setProp(self.mainFrame, "Visible", true)
+		playAnimation("FadeIn", self.mainFrame, 0.2)
+		return true
+	end
+
+	function self:Close()
+		if self.destroyed then
+			return false
+		end
+		self.open = false
+		setProp(self.screenGui, "Enabled", false)
+		setProp(self.mainFrame, "Visible", false)
+		playAnimation("FadeOut", self.mainFrame, 0.2)
+		return true
+	end
+
+	function self:Minimize(state)
+		if self.destroyed then
+			return self.minimized
+		end
+		if type(state) == "boolean" then
+			self.minimized = state
+		else
+			self.minimized = not self.minimized
+		end
+		setProp(self.contentContainer, "Visible", not self.minimized)
+		if self.sidebar then
+			setProp(self.sidebar:GetFrame(), "Visible", not self.minimized)
+		end
+		self:UpdateLayout()
+		playAnimation(self.minimized and "FadeOut" or "FadeIn", self.mainFrame, 0.15)
+		return self.minimized
+	end
+
+	function self:IsOpen()
+		return self.open
+	end
+
+	function self:IsMinimized()
+		return self.minimized
+	end
+
+	function self:Destroy()
+		if self.destroyed then
+			return
+		end
+		self.destroyed = true
+		for _, connection in ipairs(self.connections) do
+			if type(connection.Disconnect) == "function" then
+				pcall(connection.Disconnect)
+			end
+		end
+		self.connections = {}
+		if self.header then
+			self.header:Destroy()
+		end
+		if self.sidebar then
+			self.sidebar:Destroy()
+		end
+		if self.screenGui then
+			pcall(function()
+				self.screenGui:Destroy()
+			end)
+		end
+		self.frames = {}
+		self.context = nil
+	end
+
+	self.screenGui = track(create("ScreenGui"))
+	if self.screenGui then
+		setProp(self.screenGui, "Name", "Luhub")
+		setProp(self.screenGui, "ResetOnSpawn", false)
+		setProp(self.screenGui, "IgnoreGuiInset", true)
+	end
+
+	self.mainFrame = track(create("Frame"))
+	if self.mainFrame then
+		setProp(self.mainFrame, "Name", "MainWindow")
+		setProp(self.mainFrame, "BackgroundColor3", themeColor(context, "Surface", rgb(0.1, 0.07, 0.16)))
+		setProp(self.mainFrame, "BackgroundTransparency", 0)
+		setProp(self.mainFrame, "Parent", self.screenGui)
+		local corner = track(create("UICorner"))
+		if corner then
+			setProp(corner, "CornerRadius", udim(0, 16))
+			corner.Parent = self.mainFrame
+		end
+	end
+
+	local assets = configGet(context, "assets", {})
+	if type(assets) ~= "table" then
+		assets = {}
+	end
+	local backgroundId = assets.background
+	self.backgroundImage = track(create("ImageLabel"))
+	if self.backgroundImage then
+		setProp(self.backgroundImage, "Name", "Background")
+		setProp(self.backgroundImage, "Size", udim2(1, 0, 1, 0))
+		setProp(self.backgroundImage, "Position", udim2(0, 0, 0, 0))
+		setProp(self.backgroundImage, "BackgroundTransparency", 1)
+		setProp(self.backgroundImage, "ImageTransparency", 0)
+		setProp(self.backgroundImage, "Parent", self.mainFrame)
+		if type(backgroundId) == "string" and backgroundId ~= "" then
+			setProp(self.backgroundImage, "Image", backgroundId)
+			setProp(self.backgroundImage, "ScaleType", enumValue("ScaleType", "Crop"))
+		else
+			setProp(self.backgroundImage, "Image", "")
+			setProp(self.backgroundImage, "ImageTransparency", 1)
+			setProp(self.backgroundImage, "BackgroundColor3", themeColor(context, "Background", rgb(0.04, 0.03, 0.06)))
+			setProp(self.backgroundImage, "BackgroundTransparency", 0)
+		end
+	end
+
+	local overlay = tonumber(configGet(context, "assets.backgroundOverlay", 0.55)) or 0.55
+	overlay = math.max(0, math.min(0.95, overlay))
+	self.overlayFrame = track(create("Frame"))
+	if self.overlayFrame then
+		setProp(self.overlayFrame, "Name", "Overlay")
+		setProp(self.overlayFrame, "Size", udim2(1, 0, 1, 0))
+		setProp(self.overlayFrame, "Position", udim2(0, 0, 0, 0))
+		setProp(self.overlayFrame, "BackgroundColor3", themeColor(context, "Background", rgb(0.04, 0.03, 0.06)))
+		setProp(self.overlayFrame, "BackgroundTransparency", 1 - overlay)
+		setProp(self.overlayFrame, "Parent", self.mainFrame)
+	end
+
+	self.contentContainer = track(create("Frame"))
+	if self.contentContainer then
+		setProp(self.contentContainer, "Name", "Content")
+		setProp(self.contentContainer, "BackgroundTransparency", 1)
+		setProp(self.contentContainer, "Parent", self.mainFrame)
+	end
+
+	self.header = Header.new(self, context)
+	if self.header then
+		setProp(self.header:GetFrame(), "Parent", self.mainFrame)
+		self.header:OnMinimize(function()
+			self:Minimize()
+		end)
+		self.header:OnClose(function()
+			self:Close()
+			local notifications = context.notifications
+			if type(notifications) == "table" and type(notifications.Info) == "function" then
+				pcall(notifications.Info, notifications, "Luhub hidden", "The interface is hidden. Use the executor to reopen Luhub.")
+			end
+			local candidates = {
+				context.onClose,
+				context.ui and context.ui.onClose,
+				context.options and context.options.onClose,
+			}
+			for _, callback in ipairs(candidates) do
+				if type(callback) == "function" then
+					pcall(callback, self)
+				end
+			end
+		end)
+	end
+
+	self.sidebar = Sidebar.new(self, context)
+	if self.sidebar then
+		setProp(self.sidebar:GetFrame(), "Parent", self.mainFrame)
+	end
+
+	self:UpdateLayout()
+
+	local services = context.services
+	local userInput = type(services) == "table" and services.UserInputService or nil
+	local headerFrame = self:GetHeaderFrame()
+	local headerHasInput = false
+	if headerFrame ~= nil then
+		local signal = headerFrame.InputBegan
+		if type(signal) == "table" and type(signal.Connect) == "function" then
+			connect(signal, function()
+				self.drag.candidate = true
+			end)
+			headerHasInput = true
+		end
+	end
+
+	local function pointerPosition(input)
+		local ok, position = pcall(function()
+			return input.Position
+		end)
+		if ok and position ~= nil and type(position.X) == "number" and type(position.Y) == "number" then
+			return { X = position.X, Y = position.Y }
+		end
+		return nil
+	end
+
+	if type(userInput) == "table" then
+		connect(userInput.InputBegan, function(input)
+			if self.drag.active or self.destroyed then
+				return
+			end
+			if headerHasInput and not self.drag.candidate then
+				return
+			end
+			local pointer = pointerPosition(input)
+			if pointer == nil then
+				return
+			end
+			self.drag.active = true
+			self.drag.candidate = false
+			self.drag.pointer = pointer
+			self.drag.position = getProp(self.mainFrame, "Position")
+		end)
+		connect(userInput.InputChanged, function(input)
+			if not self.drag.active or self.destroyed then
+				return
+			end
+			local pointer = pointerPosition(input)
+			if pointer == nil or self.drag.pointer == nil then
+				return
+			end
+			local base = self.drag.position
+			local xScale = readPart(base, { "X", "Scale" }, 0)
+			local yScale = readPart(base, { "Y", "Scale" }, 0)
+			local xOffset = readPart(base, { "X", "Offset" }, 0) + (pointer.X - self.drag.pointer.X)
+			local yOffset = readPart(base, { "Y", "Offset" }, 0) + (pointer.Y - self.drag.pointer.Y)
+			setProp(self.mainFrame, "Position", udim2(xScale, xOffset, yScale, yOffset))
+		end)
+		connect(userInput.InputEnded, function()
+			self.drag.active = false
+			self.drag.candidate = false
+			self.drag.pointer = nil
+		end)
+	end
+
+	local mobile = context.ui and context.ui.mobile
+	if type(mobile) == "table" and type(mobile.Subscribe) == "function" then
+		local ok, connection = pcall(mobile.Subscribe, mobile, function()
+			self:UpdateLayout()
+		end)
+		if ok and connection ~= nil and type(connection.Disconnect) == "function" then
+			table.insert(self.connections, connection)
+		end
+	end
+
+	return self
+end
+
+return Window

@@ -1,0 +1,208 @@
+local Bootstrap = require(script.Parent.Core.Bootstrap)
+local Defaults = require(script.Parent.Core.Defaults)
+
+-- Core (used by Main for service bootstrapping)
+local Logger = require(script.Parent.Core.Logger)
+
+-- UI
+local ThemeManager = require(script.Parent.UI.ThemeManager)
+local Components = require(script.Parent.UI.Components)
+local AnimationManager = require(script.Parent.UI.AnimationManager)
+local MobileAdapter = require(script.Parent.UI.MobileAdapter)
+local Window = require(script.Parent.UI.Window)
+local Navigation = require(script.Parent.UI.Navigation)
+local Toast = require(script.Parent.UI.Toast)
+local Modal = require(script.Parent.UI.Modal)
+local LoadingScreen = require(script.Parent.UI.LoadingScreen)
+
+-- Feature modules
+local Dashboard = require(script.Parent.Modules.Dashboard.init)
+local Home = require(script.Parent.Modules.Home.init)
+local Farm = require(script.Parent.Modules.Farm.init)
+local Quest = require(script.Parent.Modules.Quest.init)
+local Sea = require(script.Parent.Modules.Sea.init)
+local PvP = require(script.Parent.Modules.PvP.init)
+local Skills = require(script.Parent.Modules.Skills.init)
+local Weapons = require(script.Parent.Modules.Weapons.init)
+local Fruits = require(script.Parent.Modules.Fruits.init)
+local Visuals = require(script.Parent.Modules.Visuals.init)
+local Performance = require(script.Parent.Modules.Performance.init)
+local Movement = require(script.Parent.Modules.Movement.init)
+local Server = require(script.Parent.Modules.Server.init)
+local Settings = require(script.Parent.Modules.Settings.init)
+local Diagnostics = require(script.Parent.Modules.Diagnostics.init)
+
+local VERSION = "6.0.0"
+
+local function getService(name)
+	local ok, service = pcall(function()
+		return game:GetService(name)
+	end)
+	if ok then
+		return service
+	end
+	return nil
+end
+
+local Luhub = {}
+Luhub.VERSION = VERSION
+
+function Luhub.buildUI(context)
+	local ui = {}
+
+	local theme = ThemeManager.new(context)
+	ui.theme = theme
+
+	local components = Components.new(context)
+	ui.components = components
+
+	local animation = AnimationManager.new(context)
+	ui.animation = animation
+
+	local mobile = MobileAdapter.new(context)
+	ui.mobile = mobile
+
+	local window = Window.new(context)
+	ui.window = window
+
+	local sidebarFrame = type(window.GetSidebarFrame) == "function" and window:GetSidebarFrame() or nil
+	local navigation = Navigation.new(context, sidebarFrame)
+	ui.navigation = navigation
+
+	local screenGui = type(window.GetScreenGui) == "function" and window:GetScreenGui() or nil
+	local toast = Toast.new(context, screenGui)
+	ui.toast = toast
+
+	local modal = Modal.new(screenGui, {})
+	ui.modal = modal
+
+	local loading = LoadingScreen.new(context, screenGui)
+	ui.loading = loading
+
+	ui.themeSubscription = theme:Subscribe(function(name, themeTable)
+		if type(components.SetTheme) == "function" then
+			pcall(components.SetTheme, components, themeTable)
+		end
+	end)
+
+	window:SetTitle("Luhub")
+	window:SetVersion(VERSION)
+
+	context.ui = ui
+	return ui
+end
+
+local MODULE_SPECS = {
+	{ name = "Dashboard", module = Dashboard, tabId = "dashboard", priority = 10 },
+	{ name = "Home", module = Home, tabId = "home", priority = 20 },
+	{ name = "Farm", module = Farm, tabId = "farm", priority = 30 },
+	{ name = "Quest", module = Quest, tabId = "quest", priority = 40 },
+	{ name = "Sea", module = Sea, tabId = "sea", priority = 50 },
+	{ name = "PvP", module = PvP, tabId = "pvp", priority = 60 },
+	{ name = "Skills", module = Skills, tabId = "skills", priority = 70 },
+	{ name = "Weapons", module = Weapons, tabId = "weapons", priority = 80 },
+	{ name = "Fruits", module = Fruits, tabId = "fruits", priority = 90 },
+	{ name = "Visuals", module = Visuals, tabId = "visuals", priority = 100 },
+	{ name = "Performance", module = Performance, tabId = "performance", priority = 110 },
+	{ name = "Movement", module = Movement, tabId = "movement", priority = 120 },
+	{ name = "Server", module = Server, tabId = "server", priority = 130 },
+	{ name = "Profiles", module = Settings, tabId = "profiles", priority = 140 },
+	{ name = "Settings", module = Settings, tabId = "settings", priority = 150 },
+	{ name = "Diagnostics", module = Diagnostics, tabId = "diagnostics", priority = 160 },
+}
+
+function Luhub.start(options)
+	options = options or {}
+
+	local services = {}
+	for _, name in ipairs({
+		"HttpService", "RunService", "UserInputService", "TweenService",
+		"Players", "Lighting", "GuiService", "ContentProvider", "TeleportService",
+	}) do
+		services[name] = getService(name)
+	end
+	services.workspace = game and game.Workspace or nil
+	services.LocalPlayer = nil
+	if services.Players then
+		local ok, player = pcall(function()
+			return services.Players.LocalPlayer
+		end)
+		if ok then
+			services.LocalPlayer = player
+		end
+	end
+
+	local logger = Logger.new("Luhub", {
+		level = options.logLevel or Logger.Level.INFO,
+		silent = options.silent == true,
+	})
+
+	local moduleSpecs = options.modules or MODULE_SPECS
+
+	local specsForBootstrap = {}
+	for _, spec in ipairs(moduleSpecs) do
+		local settings = {}
+		if spec.dependencies then settings.dependencies = spec.dependencies end
+		if spec.priority then settings.priority = spec.priority end
+		table.insert(specsForBootstrap, {
+			name = spec.name,
+			module = spec.module,
+			settings = settings,
+		})
+	end
+
+	local function uiInit(context)
+		Luhub.buildUI(context)
+
+		local window = context.ui.window
+		local player = services.LocalPlayer
+		if player ~= nil then
+			local ok, playerGui = pcall(function()
+				return player.PlayerGui
+			end)
+			if ok and playerGui ~= nil then
+				pcall(function()
+					window:Mount(playerGui)
+				end)
+			end
+		end
+
+		window:Open()
+
+		if type(context.ui.navigation.Select) == "function" then
+			pcall(context.ui.navigation.Select, context.ui.navigation, "dashboard")
+		end
+
+		if context.config and context.config.Get and context.config:Get("notifications.enabled") then
+			pcall(context.notifications.Info, context.notifications, "Luhub " .. VERSION, "Interface ready.")
+		end
+	end
+
+	local bootstrap = Bootstrap.new({
+		modules = specsForBootstrap,
+		uiInit = uiInit,
+		http = services.HttpService or options.http,
+		storage = options.storage,
+		logLevel = options.logLevel,
+		silent = options.silent,
+		autoInitModules = options.autoInitModules ~= false,
+		autoEnableModules = options.autoEnableModules ~= false,
+	})
+
+	local ok, context, errors = bootstrap:Start()
+
+	return {
+		context = context,
+		ui = context and context.ui or nil,
+		moduleManager = context and context.moduleManager or nil,
+		bootstrap = bootstrap,
+		config = context and context.config or nil,
+		logger = logger,
+		notifications = context and context.notifications or nil,
+		version = VERSION,
+		startupErrors = errors,
+		ok = ok,
+	}
+end
+
+return Luhub
