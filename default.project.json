@@ -1,0 +1,20 @@
+{
+  "name": "Luhub",
+  "version": "6.0.0",
+  "description": "Premium modular interface for Roblox experiences",
+  "roblox": {
+    "entry": "src/Main.lua",
+    "output": "Luhub.rbxm"
+  },
+  "sourceDirectories": [
+    "Core",
+    "UI",
+    "Modules",
+    "Data",
+    "Assets"
+  ],
+  "exclude": [
+    "Tests/**",
+    "Build/**"
+  ]
+}

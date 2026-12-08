@@ -370,6 +370,7 @@ function Window.new(context)
 		setProp(self.screenGui, "Name", "Luhub")
 		setProp(self.screenGui, "ResetOnSpawn", false)
 		setProp(self.screenGui, "IgnoreGuiInset", true)
+		setProp(self.screenGui, "ZIndex", 1)
 	end
 
 	self.mainFrame = track(create("Frame"))
@@ -378,6 +379,7 @@ function Window.new(context)
 		setProp(self.mainFrame, "BackgroundColor3", themeColor(context, "Surface", rgb(0.1, 0.07, 0.16)))
 		setProp(self.mainFrame, "BackgroundTransparency", 0)
 		setProp(self.mainFrame, "Parent", self.screenGui)
+		setProp(self.mainFrame, "ZIndex", 1)
 		local corner = track(create("UICorner"))
 		if corner then
 			setProp(corner, "CornerRadius", udim(0, 16))
@@ -398,6 +400,7 @@ function Window.new(context)
 		setProp(self.backgroundImage, "BackgroundTransparency", 1)
 		setProp(self.backgroundImage, "ImageTransparency", 0)
 		setProp(self.backgroundImage, "Parent", self.mainFrame)
+		setProp(self.backgroundImage, "ZIndex", 1)
 		if type(backgroundId) == "string" and backgroundId ~= "" then
 			setProp(self.backgroundImage, "Image", backgroundId)
 			setProp(self.backgroundImage, "ScaleType", enumValue("ScaleType", "Crop"))
@@ -419,6 +422,7 @@ function Window.new(context)
 		setProp(self.overlayFrame, "BackgroundColor3", themeColor(context, "Background", rgb(0.04, 0.03, 0.06)))
 		setProp(self.overlayFrame, "BackgroundTransparency", 1 - overlay)
 		setProp(self.overlayFrame, "Parent", self.mainFrame)
+		setProp(self.overlayFrame, "ZIndex", 2)
 	end
 
 	self.contentContainer = track(create("Frame"))
@@ -426,11 +430,13 @@ function Window.new(context)
 		setProp(self.contentContainer, "Name", "Content")
 		setProp(self.contentContainer, "BackgroundTransparency", 1)
 		setProp(self.contentContainer, "Parent", self.mainFrame)
+		setProp(self.contentContainer, "ZIndex", 3)
 	end
 
 	self.header = Header.new(self, context)
 	if self.header then
 		setProp(self.header:GetFrame(), "Parent", self.mainFrame)
+		setProp(self.header:GetFrame(), "ZIndex", 4)
 		self.header:OnMinimize(function()
 			self:Minimize()
 		end)

@@ -1,0 +1,7 @@
+indent_width = 1
+indent_type = "tabs"
+column_width = 120
+quote_style = "AutoPreferDouble"
+collapsible_section = true
+force_single_line_chunks = true
+line_endings = "Unix"
