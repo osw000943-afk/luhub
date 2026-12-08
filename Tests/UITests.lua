@@ -7,6 +7,8 @@ local Window = require(UI.Window)
 local Modal = require(UI.Modal)
 local Toast = require(UI.Toast)
 local LoadingScreen = require(UI.LoadingScreen)
+local RecordBrowser = require(script.Parent.Parent.Modules.Shared.RecordBrowser)
+local QuestData = require(script.Parent.Parent.Data.QuestData)
 
 local passed, failed = 0, 0
 local function check(condition, message)
@@ -53,6 +55,9 @@ if buttonInstance and buttonInstance.Activated then
 end
 check(buttonInstance ~= nil, "button instance created")
 button:Destroy()
+local directButton = components.Button(parent, { text = "Direct factory call" })
+check(directButton:GetInstance().Parent == parent, "component factory accepts both bound and method calls")
+directButton:Destroy()
 components:Destroy()
 
 local context = {
@@ -66,6 +71,7 @@ local context = {
 	cleanup = { TrackInstance = function() end, TrackConnection = function() end },
 	config = { Get = function() return "" end },
 }
+context.ui.components = Components.new(context)
 context.ui.mobile = MobileAdapter.new({ services = context.services })
 context.ui.window = Window.new(context)
 local window = context.ui.window
@@ -77,18 +83,40 @@ for _, tabId in ipairs(Navigation.TabIds) do
 	local frame = window:GetContentFrame(tabId)
 	check(frame ~= nil and window:GetContentFrames()[tabId] == frame, "content frame registered: " .. tabId)
 	check(window:GetContentFrame(tabId) == frame, "content frame reused: " .. tabId)
+	check(frame ~= nil and frame.Visible == false, "frame lookup does not change navigation selection: " .. tabId)
 end
 check(window:IsReady(), "Window ready after mount and frame preparation")
 
 local navigation = Navigation.new(context, window:GetSidebarFrame())
 check(navigation.sidebar == window:GetSidebar(), "Navigation reuses Window-owned Sidebar")
+check(navigation.sidebar:GetSearchBox() ~= nil, "Sidebar provides searchable navigation")
+check(navigation.sidebar:SetSearch("fruit") == 1, "navigation search filters items")
+check(navigation.sidebar:GetVisibleItems()[1] == "fruits", "navigation search returns the matching tab")
+check(navigation.sidebar:SetSearch("no matching tab") == 0, "navigation search reports no matches")
+navigation.sidebar:SetSearch("")
 local selected = nil
 navigation:OnSelect(function(tabId) selected = tabId end)
 check(navigation:Select("farm"), "select a valid tab")
 check(navigation:GetSelected() == "farm" and selected == "farm", "selection callback")
+check(window:GetContentFrames().farm.Visible == true, "selected tab frame is visible")
+check(window:GetContentFrames().dashboard.Visible == false, "previous tab frame is hidden")
+window:GetContentFrame("dashboard")
+check(window:GetContentFrames().farm.Visible == true and window:GetContentFrames().dashboard.Visible == false, "frame lookup does not change the selected view")
 check(not navigation:Select("missing"), "reject unknown tab")
 navigation:Destroy()
 check(window:GetSidebar():GetFrame() ~= nil, "navigation cleanup preserves Window-owned Sidebar")
+
+local browserParent = Instance.new("Frame")
+browserParent.Parent = screen
+local browser = RecordBrowser.new(context, { parent = browserParent, title = "Quest records" })
+check(browser:SetRecords(QuestData.entries) > 0, "RecordBrowser accepts map-shaped datasets")
+check(#browser:GetVisible() > 0, "RecordBrowser displays normalized records")
+browser.search:SetText("jungle")
+check(#browser:GetVisible() > 0, "RecordBrowser search filters normalized records")
+browser.search:SetText("no matching record")
+check(#browser:GetVisible() == 0, "RecordBrowser represents an empty search result")
+browser:Destroy()
+browserParent:Destroy()
 
 local fakeFrames, buttonCallbacks = {}, {}
 local fakeWindow = {
@@ -144,13 +172,18 @@ check(not modal:IsVisible(), "modal closes")
 modal:Destroy()
 
 local loading = LoadingScreen.new({}, screen)
+check(not loading:IsVisible(), "loading screen is hidden by default")
+loading:Show()
+check(loading:IsVisible(), "loading screen can be shown explicitly")
 loading:SetProgress(0.5)
 loading:SetMessage("Testing")
-check(loading:IsVisible(), "loading screen is visible")
+loading:Hide()
+check(not loading:IsVisible(), "loading screen hides explicitly")
 loading:Destroy()
 
 local mobile = context.ui.mobile
 mobile:Destroy()
+context.ui.components:Destroy()
 window:Destroy()
 check(not window:IsReady() and window:GetContentFrame("farm") == nil, "Window destruction rejects further frame access")
 theme:Destroy()

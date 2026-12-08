@@ -97,6 +97,11 @@ Methods: `Show()`, `Hide()`, `IsVisible()`, `SetCallback(fn)`, `Destroy()`, `Get
 Tab ids (exact): dashboard, home, farm, quest, sea, pvp, skills, weapons, fruits,
 visuals, performance, movement, server, profiles, settings, diagnostics.
 
+`Window:GetContentFrame(tabId)` only retrieves or creates the Window-owned frame; it
+must not change the selected tab or visibility of other frames. `Navigation:Select(id)`
+is the sole operation that changes selected-frame visibility. Sidebar navigation
+supports a case-insensitive search over tab labels and IDs.
+
 `UI/Window.new(context)`:
 `Mount(parent)`, `GetScreenGui()`, `GetContentFrame(tabId)`, `GetHeaderFrame()`,
 `GetContentFrames()`, `PrepareContentFrames(tabIds)`, `IsReady()`, `GetSidebarFrame()`,

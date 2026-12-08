@@ -2,6 +2,14 @@ local Home = {}
 
 local moduleName = "Home"
 local tabId = "home"
+local QUICK_LINKS = {
+	{ id = "dashboard", label = "Open Dashboard" },
+	{ id = "farm", label = "Farm Assistant" },
+	{ id = "quest", label = "Quest Catalog" },
+	{ id = "fruits", label = "Fruit Catalog" },
+	{ id = "weapons", label = "Weapon Catalog" },
+	{ id = "settings", label = "Settings" },
+}
 
 local function textOf(value)
 	if value == nil then
@@ -40,6 +48,7 @@ function Home.new(context)
 	self.contentFrame = nil
 	self.welcomeCard = nil
 	self.versionLabel = nil
+	self.quickLinks = {}
 	self.initialised = false
 	self.enabled = false
 	self.destroyed = false
@@ -87,13 +96,33 @@ function Home.new(context)
 
 		if components ~= nil and type(components.Label) == "function" then
 			local ok, label = pcall(components.Label, self.contentFrame, {
-				text = string.format("Luhub v%s  |  Build: Blox Fruits  |  Status: Ready", textOf(context.version or "6.0.1")),
+				text = string.format("Luhub v%s  |  Build: Blox Fruits", textOf(context.version or "N/A")),
 				position = udim2 and udim2(0, 8, 0, 186) or nil,
 				size = udim2 and udim2(1, -16, 0, 18) or nil,
 				textSize = 12,
 			})
 			if ok and label ~= nil then
 				self.versionLabel = label
+			end
+		end
+
+		if components ~= nil and type(components.Button) == "function" then
+			for index, link in ipairs(QUICK_LINKS) do
+				local ok, button = pcall(components.Button, self.contentFrame, {
+					name = "Home_" .. link.id,
+					text = link.label,
+					size = udim2 and udim2(1, -16, 0, 38) or nil,
+					position = udim2 and udim2(0, 8, 0, 220 + (index - 1) * 46) or nil,
+					height = 38,
+				})
+				if ok and button ~= nil then
+					call(button, "SetCallback", function()
+						local navigation = type(ui) == "table" and ui.navigation or nil
+						local selected = call(navigation, "Select", link.id)
+						return selected == true
+					end)
+					table.insert(self.quickLinks, button)
+				end
 			end
 		end
 
@@ -117,6 +146,9 @@ function Home.new(context)
 		if self.versionLabel ~= nil and type(self.versionLabel.SetVisible) == "function" then
 			pcall(self.versionLabel.SetVisible, self.versionLabel, true)
 		end
+		for _, button in ipairs(self.quickLinks) do
+			call(button, "SetVisible", true)
+		end
 		self.enabled = true
 		return true
 	end
@@ -131,6 +163,9 @@ function Home.new(context)
 		if self.versionLabel ~= nil and type(self.versionLabel.SetVisible) == "function" then
 			pcall(self.versionLabel.SetVisible, self.versionLabel, false)
 		end
+		for _, button in ipairs(self.quickLinks) do
+			call(button, "SetVisible", false)
+		end
 		self.enabled = false
 		return true
 	end
@@ -143,6 +178,10 @@ function Home.new(context)
 		if self.versionLabel ~= nil and type(self.versionLabel.Destroy) == "function" then
 			pcall(self.versionLabel.Destroy, self.versionLabel)
 		end
+		for _, button in ipairs(self.quickLinks) do
+			call(button, "Destroy")
+		end
+		self.quickLinks = {}
 		self.welcomeCard = nil
 		self.versionLabel = nil
 		self.contentFrame = nil
@@ -158,6 +197,7 @@ function Home.new(context)
 			initialised = self.initialised,
 			enabled = self.enabled,
 			destroyed = self.destroyed,
+			quickLinks = #self.quickLinks,
 		}
 	end
 

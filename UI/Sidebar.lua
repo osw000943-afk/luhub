@@ -52,6 +52,16 @@ local function udim(scale, offset)
 	return { Scale = scale, Offset = offset }
 end
 
+local function vector2(x, y)
+	if type(Vector2) == "table" and type(Vector2.new) == "function" then
+		local ok, value = pcall(Vector2.new, x, y)
+		if ok then
+			return value
+		end
+	end
+	return { X = x, Y = y }
+end
+
 local function setProp(instance, property, value)
 	if instance == nil then
 		return false
@@ -93,6 +103,8 @@ function Sidebar.new(window, context)
 	self.active = nil
 	self.connections = {}
 	self.destroyed = false
+	self.searchText = ""
+	self.visibleOrder = {}
 
 	local function track(instance)
 		if instance == nil then
@@ -135,6 +147,20 @@ function Sidebar.new(window, context)
 			setProp(corner, "CornerRadius", udim(0, 10))
 			corner.Parent = self.frame
 		end
+		self.searchBox = track(create("TextBox"))
+		if self.searchBox then
+			setProp(self.searchBox, "Name", "NavigationSearch")
+			setProp(self.searchBox, "Size", udim2(1, -16, 0, 32))
+			setProp(self.searchBox, "Position", udim2(0, 8, 0, 6))
+			setProp(self.searchBox, "PlaceholderText", "Search navigation")
+			setProp(self.searchBox, "Text", "")
+			setProp(self.searchBox, "ClearTextOnFocus", false)
+			setProp(self.searchBox, "TextColor3", themeColor(context, "Text", rgb(0.95, 0.94, 0.98)))
+			setProp(self.searchBox, "PlaceholderColor3", themeColor(context, "SecondaryText", rgb(0.62, 0.6, 0.7)))
+			setProp(self.searchBox, "BackgroundColor3", themeColor(context, "SecondarySurface", rgb(0.15, 0.11, 0.22)))
+			setProp(self.searchBox, "BorderSizePixel", 0)
+			setProp(self.searchBox, "Parent", self.frame)
+		end
 	end
 
 	function self:SetEmbedded(embedded)
@@ -154,13 +180,54 @@ function Sidebar.new(window, context)
 			end
 			return orderA < orderB
 		end)
-		for index, id in ipairs(self.order) do
+		self.visibleOrder = {}
+		for _, id in ipairs(self.order) do
 			local item = self.items[id]
 			if item and item.button then
-				setProp(item.button, "Position", udim2(0, 4, 0, (index - 1) * 42 + 4))
+				local searchable = string.lower(item.label .. " " .. item.id)
+				local visible = self.searchText == "" or string.find(searchable, self.searchText, 1, true) ~= nil
+				setProp(item.button, "Visible", visible)
+				if visible then
+					table.insert(self.visibleOrder, id)
+					setProp(item.button, "Position", udim2(0, 4, 0, (#self.visibleOrder - 1) * 42 + 44))
+				end
 			end
 		end
-		setProp(self.frame, "CanvasSize", udim2(0, 0, 0, math.max(#self.order * 42 + 8, 0)))
+		setProp(self.frame, "CanvasSize", udim2(0, 0, 0, math.max(#self.visibleOrder * 42 + 48, 0)))
+	end
+
+	function self:SetSearch(query)
+		if self.destroyed then
+			return 0
+		end
+		self.searchText = string.lower(tostring(query or ""):gsub("^%s+", ""):gsub("%s+$", ""))
+		layout()
+		setProp(self.frame, "CanvasPosition", vector2(0, 0))
+		return #self.visibleOrder
+	end
+
+	function self:GetVisibleItems()
+		local result = {}
+		for index, id in ipairs(self.visibleOrder) do
+			result[index] = id
+		end
+		return result
+	end
+
+	function self:GetSearchBox()
+		return self.searchBox
+	end
+
+	if self.searchBox and type(self.searchBox.GetPropertyChangedSignal) == "function" then
+		local okSignal, signal = pcall(self.searchBox.GetPropertyChangedSignal, self.searchBox, "Text")
+		if okSignal and signal and type(signal.Connect) == "function" then
+			local okConnection, connection = pcall(signal.Connect, signal, function()
+				self:SetSearch(self.searchBox.Text)
+			end)
+			if okConnection and connection then
+				table.insert(self.connections, connection)
+			end
+		end
 	end
 
 	function self:AddItem(opts)
@@ -296,6 +363,9 @@ function Sidebar.new(window, context)
 		self.order = {}
 		self.context = nil
 		self.window = nil
+		if self.frame and type(self.frame.Destroy) == "function" then
+			pcall(self.frame.Destroy, self.frame)
+		end
 	end
 
 	return self

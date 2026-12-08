@@ -96,6 +96,15 @@ local function enumValue(groupName, name)
 	return ok and value or nil
 end
 
+local function setAssetStatus(context, name, status, detail)
+	local ui = context and context.ui
+	if type(ui) ~= "table" then
+		return
+	end
+	ui.assetStatus = ui.assetStatus or {}
+	ui.assetStatus[name] = { status = status, detail = detail }
+end
+
 local function readPart(value, path, fallback)
 	if value == nil then
 		return fallback
@@ -290,11 +299,6 @@ function Window.new(context)
 			return nil
 		end
 		local id = tabId
-		for key, frame in pairs(self.frames) do
-			if key ~= id then
-				setProp(frame, "Visible", false)
-			end
-		end
 		local frame = self.frames[id]
 		if not frame then
 			frame = create("ScrollingFrame") or create("Frame")
@@ -308,6 +312,9 @@ function Window.new(context)
 			setProp(frame, "Position", udim2(0, 0, 0, 0))
 			setProp(frame, "CanvasSize", udim2(0, 0, 1, 0))
 			setProp(frame, "ScrollBarThickness", 6)
+			setProp(frame, "AutomaticCanvasSize", enumValue("AutomaticSize", "Y"))
+			setProp(frame, "ScrollingDirection", enumValue("ScrollingDirection", "Y"))
+			setProp(frame, "Visible", self.selectedTab == id)
 			setProp(frame, "Parent", self.contentContainer)
 			if getProp(frame, "Parent") ~= self.contentContainer then
 				pcall(frame.Destroy, frame)
@@ -315,13 +322,29 @@ function Window.new(context)
 			end
 			self.frames[id] = frame
 		end
-		setProp(frame, "Visible", true)
-		self.selectedTab = id
 		return frame
 	end
 
 	function self:GetContentFrames()
 		return self.frames
+	end
+
+	function self:SelectContentFrame(tabId)
+		if self.destroyed then
+			return false
+		end
+		if type(tabId) ~= "string" or tabId == "" then
+			return false
+		end
+		local frame = self.frames[tabId] or self:GetContentFrame(tabId)
+		if frame == nil then
+			return false
+		end
+		self.selectedTab = tabId
+		for id, contentFrame in pairs(self.frames) do
+			setProp(contentFrame, "Visible", id == tabId)
+		end
+		return true
 	end
 
 	function self:PrepareContentFrames(tabIds)
@@ -471,6 +494,7 @@ function Window.new(context)
 		assets = {}
 	end
 	local backgroundId = assets.background
+	local useBackground = assets.useBackgroundImage ~= false
 	self.backgroundImage = track(create("ImageLabel"))
 	if self.backgroundImage then
 		setProp(self.backgroundImage, "Name", "Background")
@@ -480,15 +504,41 @@ function Window.new(context)
 		setProp(self.backgroundImage, "ImageTransparency", 0)
 		setProp(self.backgroundImage, "Parent", self.mainFrame)
 		setProp(self.backgroundImage, "ZIndex", 1)
-		if type(backgroundId) == "string" and backgroundId ~= "" then
+		if useBackground and type(backgroundId) == "string" and backgroundId ~= "" then
+			setAssetStatus(context, "background", "loading")
 			setProp(self.backgroundImage, "Image", backgroundId)
 			setProp(self.backgroundImage, "ScaleType", enumValue("ScaleType", "Crop"))
+			local loadedSignal = getProp(self.backgroundImage, "ImageLoaded")
+			if loadedSignal and type(loadedSignal.Connect) == "function" then
+				connect(loadedSignal, function()
+					setAssetStatus(context, "background", "loaded")
+				end)
+			end
+			local failedSignal = getProp(self.backgroundImage, "ImageFailed")
+			if failedSignal and type(failedSignal.Connect) == "function" then
+				connect(failedSignal, function(message)
+					setProp(self.backgroundImage, "Image", "")
+					setProp(self.backgroundImage, "ImageTransparency", 1)
+					setProp(self.backgroundImage, "BackgroundColor3", themeColor(context, "Background", rgb(0.04, 0.03, 0.06)))
+					setProp(self.backgroundImage, "BackgroundTransparency", 0)
+					setAssetStatus(context, "background", "failed", tostring(message or "Roblox could not load the configured image"))
+					local logger = context.logger
+					if type(logger) == "table" and type(logger.Warn) == "function" then
+						logger:Warn("background asset failed to load; using themed fallback", { asset = "background", detail = tostring(message) })
+					end
+				end)
+			end
 		else
 			setProp(self.backgroundImage, "Image", "")
 			setProp(self.backgroundImage, "ImageTransparency", 1)
 			setProp(self.backgroundImage, "BackgroundColor3", themeColor(context, "Background", rgb(0.04, 0.03, 0.06)))
 			setProp(self.backgroundImage, "BackgroundTransparency", 0)
+			setAssetStatus(context, "background", useBackground and "unconfigured" or "disabled")
 		end
+	elseif useBackground and type(backgroundId) == "string" and backgroundId ~= "" then
+		setAssetStatus(context, "background", "fallback", "ImageLabel could not be created")
+	else
+		setAssetStatus(context, "background", useBackground and "unconfigured" or "disabled")
 	end
 
 	local overlay = tonumber(configGet(context, "assets.backgroundOverlay", 0.55)) or 0.55

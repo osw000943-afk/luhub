@@ -104,7 +104,7 @@ function LoadingScreen.new(context, parent)
 	assign(root, "Position", UDim2.new(0, 0, 0, 0))
 	paint(root, theme:Get("Background"), 0.02)
 	assign(root, "ZIndex", 30)
-	assign(root, "Visible", opts.visible ~= false)
+	assign(root, "Visible", opts.visible == true)
 	assign(root, "Parent", parent)
 
 	local panel = create("Frame")
@@ -163,7 +163,7 @@ function LoadingScreen.new(context, parent)
 	self.instance = root
 	self.progress = 0
 	self.message = opts.message or ""
-	self.visible = opts.visible ~= false
+	self.visible = opts.visible == true
 	local destroyed = false
 
 	function self:SetProgress(value)

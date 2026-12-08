@@ -5,6 +5,10 @@ local okTheme, Theme = pcall(require, script.Parent.ThemeManager)
 if not okTheme then
 	Theme = nil
 end
+local Toggle = require(script.Parent.Toggle)
+local Slider = require(script.Parent.Slider)
+local Dropdown = require(script.Parent.Dropdown)
+local SearchBar = require(script.Parent.SearchBar)
 
 local FALLBACK_COLORS = {
 	Background = { 18, 18, 28 },
@@ -217,13 +221,28 @@ function Components.new(context)
 	self.context = context
 	self.theme = resolveTheme(context, {})
 	local theme = self.theme
+	local layoutOffsets = setmetatable({}, { __mode = "k" })
+	local function flowPosition(parent, height)
+		local y = layoutOffsets[parent] or 0
+		layoutOffsets[parent] = y + height + 8
+		return UDim2.new(0, 8, 0, y + 8)
+	end
+	local function controlOptions(opts)
+		local result = {}
+		for key, value in pairs(opts or {}) do
+			result[key] = value
+		end
+		result.context = result.context or context
+		result.theme = result.theme or theme
+		return result
+	end
 
 	function self:Label(parent, opts)
 		opts = opts or {}
 		local root = create("TextLabel")
 		assign(root, "Name", opts.name or "Label")
 		assign(root, "Size", opts.size or UDim2.new(1, 0, 0, opts.height or 24))
-		assign(root, "Position", opts.position or UDim2.new(0, 0, 0, 0))
+		assign(root, "Position", opts.position or flowPosition(parent, opts.height or 24))
 		assign(root, "TextColor3", colorOf(theme, opts.textColor, "Text"))
 		assign(root, "TextSize", opts.textSize or 14)
 		assign(root, "TextXAlignment", opts.textXAlignment)
@@ -243,7 +262,7 @@ function Components.new(context)
 		local root = create("Frame")
 		assign(root, "Name", opts.name or "Card")
 		assign(root, "Size", opts.size or UDim2.new(1, 0, 0, opts.height or 120))
-		assign(root, "Position", opts.position or UDim2.new(0, 0, 0, 0))
+		assign(root, "Position", opts.position or flowPosition(parent, opts.height or 120))
 		paint(root, theme:Get("Surface"), opts.transparency or 0.06)
 		corner(root, opts.cornerRadius or 12)
 		assign(root, "Parent", parent)
@@ -301,7 +320,7 @@ function Components.new(context)
 		local root = create("TextButton")
 		assign(root, "Name", opts.name or "Button")
 		assign(root, "Size", opts.size or UDim2.new(1, 0, 0, opts.height or 38))
-		assign(root, "Position", opts.position or UDim2.new(0, 0, 0, 0))
+		assign(root, "Position", opts.position or flowPosition(parent, opts.height or 38))
 		assign(root, "TextColor3", theme:Get("Text"))
 		assign(root, "TextSize", opts.textSize or 14)
 		corner(root, opts.cornerRadius or 10)
@@ -341,7 +360,7 @@ function Components.new(context)
 		local root = create("Frame")
 		assign(root, "Name", opts.name or "Progress")
 		assign(root, "Size", opts.size or UDim2.new(1, 0, 0, opts.height or 48))
-		assign(root, "Position", opts.position or UDim2.new(0, 0, 0, 0))
+		assign(root, "Position", opts.position or flowPosition(parent, opts.height or 48))
 		paint(root, theme:Get("Surface"), opts.transparency or 0.06)
 		corner(root, opts.cornerRadius or 8)
 		assign(root, "Parent", parent)
@@ -407,7 +426,7 @@ function Components.new(context)
 		local root = create("Frame")
 		assign(root, "Name", opts.name or "Badge")
 		assign(root, "Size", opts.size or UDim2.new(0, opts.width or 80, 0, opts.height or 24))
-		assign(root, "Position", opts.position or UDim2.new(0, 0, 0, 0))
+		assign(root, "Position", opts.position or flowPosition(parent, opts.height or 24))
 		paint(root, colorOf(theme, opts.color, "Accent"), opts.transparency or 0.1)
 		corner(root, opts.cornerRadius or 8)
 		assign(root, "Parent", parent)
@@ -431,7 +450,7 @@ function Components.new(context)
 		local root = create("Frame")
 		assign(root, "Name", opts.name or "Section")
 		assign(root, "Size", opts.size or UDim2.new(1, 0, 0, opts.height or 160))
-		assign(root, "Position", opts.position or UDim2.new(0, 0, 0, 0))
+		assign(root, "Position", opts.position or flowPosition(parent, opts.height or 160))
 		paint(root, theme:Get("Surface"), opts.transparency or 0.06)
 		corner(root, opts.cornerRadius or 12)
 		assign(root, "Parent", parent)
@@ -466,7 +485,7 @@ function Components.new(context)
 		local root = create("Frame")
 		assign(root, "Name", "Divider")
 		assign(root, "Size", UDim2.new(1, 0, 0, 1))
-		assign(root, "Position", UDim2.new(0, 0, 0, 0))
+		assign(root, "Position", flowPosition(parent, 1))
 		paint(root, theme:Get("Border"), 0.1)
 		assign(root, "Parent", parent)
 		local object = baseObject(context, "Divider", root, nil)
@@ -479,7 +498,7 @@ function Components.new(context)
 		local root = create("Frame")
 		assign(root, "Name", opts.name or "IconLabel")
 		assign(root, "Size", opts.size or UDim2.new(1, 0, 0, opts.height or 32))
-		assign(root, "Position", opts.position or UDim2.new(0, 0, 0, 0))
+		assign(root, "Position", opts.position or flowPosition(parent, opts.height or 32))
 		paint(root, theme:Get("Background"), 1)
 		assign(root, "Parent", parent)
 
@@ -513,7 +532,7 @@ function Components.new(context)
 		local root = create("Frame")
 		assign(root, "Name", opts.name or "StatTile")
 		assign(root, "Size", opts.size or UDim2.new(0, opts.width or 140, 0, opts.height or 80))
-		assign(root, "Position", opts.position or UDim2.new(0, 0, 0, 0))
+		assign(root, "Position", opts.position or flowPosition(parent, opts.height or 80))
 		paint(root, theme:Get("Surface"), opts.transparency or 0.06)
 		corner(root, opts.cornerRadius or 10)
 		assign(root, "Parent", parent)
@@ -549,11 +568,14 @@ function Components.new(context)
 		local root = create("TextBox")
 		assign(root, "Name", opts.name or "TextBox")
 		assign(root, "Size", opts.size or UDim2.new(1, 0, 0, opts.height or 36))
-		assign(root, "Position", opts.position or UDim2.new(0, 0, 0, 0))
+		assign(root, "Position", opts.position or flowPosition(parent, opts.height or 36))
 		assign(root, "TextColor3", theme:Get("Text"))
 		assign(root, "TextSize", opts.textSize or 14)
 		assign(root, "PlaceholderText", opts.placeholder or "")
 		assign(root, "PlaceholderColor3", theme:Get("SecondaryText"))
+		assign(root, "MultiLine", opts.multiLine == true)
+		assign(root, "TextWrapped", opts.textWrapped == true)
+		assign(root, "ClearTextOnFocus", opts.clearTextOnFocus ~= false)
 		paint(root, theme:Get("SecondarySurface"), opts.transparency or 0.1)
 		corner(root, opts.cornerRadius or 8)
 		assign(root, "Parent", parent)
@@ -562,6 +584,22 @@ function Components.new(context)
 		object:SetText(opts.text or "")
 		object:SetVisible(opts.visible ~= false)
 		return object
+	end
+
+	function self:Toggle(parent, opts)
+		return Toggle.new(parent, controlOptions(opts))
+	end
+
+	function self:Slider(parent, opts)
+		return Slider.new(parent, controlOptions(opts))
+	end
+
+	function self:Dropdown(parent, opts)
+		return Dropdown.new(parent, controlOptions(opts))
+	end
+
+	function self:SearchBar(parent, opts)
+		return SearchBar.new(parent, controlOptions(opts))
 	end
 
 	function self:EmptyState(parent, opts)
@@ -601,6 +639,18 @@ function Components.new(context)
 	function self:Destroy()
 		self.context = nil
 		self.theme = nil
+	end
+
+	for name, method in pairs(self) do
+		if type(method) == "function" then
+			local original = method
+			self[name] = function(first, ...)
+				if first == self then
+					return original(self, ...)
+				end
+				return original(self, first, ...)
+			end
+		end
 	end
 
 	return self

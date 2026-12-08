@@ -97,6 +97,15 @@ local function connectButton(button, callback)
 	return connections
 end
 
+local function setAssetStatus(context, name, status, detail)
+	local ui = context and context.ui
+	if type(ui) ~= "table" then
+		return
+	end
+	ui.assetStatus = ui.assetStatus or {}
+	ui.assetStatus[name] = { status = status, detail = detail }
+end
+
 function Header.new(window, context)
 	context = context or {}
 	local self = {}
@@ -151,6 +160,43 @@ function Header.new(window, context)
 			setProp(self.logo, "Position", udim2(0, 12, 0.5, -18))
 			setProp(self.logo, "BackgroundTransparency", 1)
 			setProp(self.logo, "Parent", self.frame)
+			self.logoFallback = track(create("TextLabel"))
+			if self.logoFallback then
+				setProp(self.logoFallback, "Name", "LogoFallback")
+				setProp(self.logoFallback, "Text", "LUHUB")
+				setProp(self.logoFallback, "Size", udim2(0, 92, 0, 36))
+				setProp(self.logoFallback, "Position", udim2(0, 12, 0.5, -18))
+				setProp(self.logoFallback, "BackgroundTransparency", 1)
+				setProp(self.logoFallback, "Font", font("GothamBold"))
+				setProp(self.logoFallback, "TextColor3", accent)
+				setProp(self.logoFallback, "Visible", false)
+				setProp(self.logoFallback, "Parent", self.frame)
+			end
+			local loadedSignal = self.logo.ImageLoaded
+			if loadedSignal and type(loadedSignal.Connect) == "function" then
+				local ok, connection = pcall(loadedSignal.Connect, loadedSignal, function()
+					setAssetStatus(context, "menu", "loaded")
+				end)
+				if ok and connection then
+					table.insert(self.connections, connection)
+				end
+			end
+			local failedSignal = self.logo.ImageFailed
+			if failedSignal and type(failedSignal.Connect) == "function" then
+				local ok, connection = pcall(failedSignal.Connect, failedSignal, function(message)
+					setProp(self.logo, "Visible", false)
+					setProp(self.logoFallback, "Visible", self.logoFallback ~= nil)
+					setAssetStatus(context, "menu", "failed", tostring(message or "Roblox could not load the configured image"))
+					local logger = context.logger
+					if type(logger) == "table" and type(logger.Warn) == "function" then
+						logger:Warn("menu asset failed to load; using text fallback", { asset = "menu", detail = tostring(message) })
+					end
+				end)
+				if ok and connection then
+					table.insert(self.connections, connection)
+				end
+			end
+			setAssetStatus(context, "menu", "loading")
 		end
 	else
 		self.logo = track(create("TextLabel"))
@@ -170,6 +216,7 @@ function Header.new(window, context)
 			end
 			setProp(self.logo, "Parent", self.frame)
 		end
+		setAssetStatus(context, "menu", type(menu) == "string" and menu ~= "" and not useMenuImage and "disabled" or "unconfigured")
 	end
 
 	self.titleLabel = track(create("TextLabel"))

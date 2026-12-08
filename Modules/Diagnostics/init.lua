@@ -43,9 +43,113 @@ function DiagnosticsModule.new(context)
 	self.uiObjects = {}
 	self.history = {}
 	self.maxHistory = 100
+	self.reportText = ""
+	self.exportText = ""
 
 	local ui = type(context.ui) == "table" and context.ui or nil
 	local window = type(ui) == "table" and ui.window or nil
+	local components = type(ui) == "table" and ui.components or nil
+	local detailLabel = nil
+	local exportBox = nil
+
+	local function buildReport()
+		local lines = {
+			"Luhub " .. tostring(context.version or "unknown"),
+			"UI: " .. tostring(ui and ui.status or "unavailable"),
+		}
+		local snapshot = nil
+		local performance = type(context.moduleManager) == "table" and context.moduleManager:Get("Performance") or nil
+		if performance ~= nil and type(performance.GetSnapshot) == "function" then
+			snapshot = call(performance, "GetSnapshot")
+		end
+		if type(snapshot) == "table" then
+			table.insert(lines, string.format("FPS: %s | frame time: %s ms", textOf(snapshot.fps), textOf(snapshot.frameTime)))
+			table.insert(lines, string.format("Ping: %s | memory: %s", textOf(snapshot.ping), textOf(snapshot.memory)))
+		else
+			table.insert(lines, "Performance metrics are not available.")
+		end
+
+		local moduleManager = context.moduleManager
+		local modules = type(moduleManager) == "table" and call(moduleManager, "GetAll") or {}
+		local failedModules = {}
+		for _, moduleStatus in ipairs(modules or {}) do
+			if moduleStatus.status == "error" then
+				local failure = moduleStatus.failure or {}
+				table.insert(failedModules, string.format(
+					"%s: %s (%s)",
+					moduleStatus.name,
+					tostring(failure.stage or "unknown stage"),
+					tostring(moduleStatus.error or "unknown error")
+				))
+			end
+		end
+		table.insert(lines, string.format("Modules: %d registered; failures: %d", #modules, #failedModules))
+		for _, failure in ipairs(failedModules) do
+			table.insert(lines, failure)
+		end
+
+		local assets = type(ui) == "table" and ui.assetStatus or nil
+		if type(assets) == "table" then
+			local assetNames = {}
+			for name in pairs(assets) do
+				table.insert(assetNames, name)
+			end
+			table.sort(assetNames)
+			for _, name in ipairs(assetNames) do
+				local asset = assets[name]
+				table.insert(lines, string.format(
+					"Asset %s: %s%s",
+					name,
+					tostring(type(asset) == "table" and asset.status or "unknown"),
+					type(asset) == "table" and asset.detail and (" - " .. tostring(asset.detail)) or ""
+				))
+			end
+		end
+
+		local startupErrors = type(context.bootstrap) == "table" and context.bootstrap.startupErrors or {}
+		table.insert(lines, "Startup errors: " .. tostring(#startupErrors))
+		for _, message in ipairs(startupErrors) do
+			table.insert(lines, tostring(message))
+		end
+
+		local errors = type(context.errors) == "table" and call(context.errors, "GetErrors") or {}
+		table.insert(lines, "Recent errors:")
+		for index = math.max(1, #errors - 4), #errors do
+			local entry = errors[index]
+			table.insert(lines, string.format("%s: %s", tostring(entry.module or "unknown"), tostring(entry.message or "unknown error")))
+		end
+		return table.concat(lines, "\n")
+	end
+
+	local function refreshReport()
+		self.reportText = buildReport()
+		if detailLabel ~= nil then
+			call(detailLabel, "SetText", self.reportText)
+		end
+		local modules = call(context.moduleManager, "GetAll") or {}
+		local startupErrors = type(context.bootstrap) == "table" and context.bootstrap.startupErrors or {}
+		call(self.uiObjects.statusCard, "SetBody", string.format(
+			"UI: %s | Modules: %d | Startup errors: %d",
+			tostring(ui and ui.status or "unavailable"),
+			#modules,
+			#startupErrors
+		))
+		return self.reportText
+	end
+
+	local function exportLogs()
+		local loggerExport = type(context.logger) == "table" and call(context.logger, "Export") or nil
+		local errorExport = type(context.errors) == "table" and call(context.errors, "Export") or nil
+		self.exportText = table.concat({
+			tostring(loggerExport or "Logger export is unavailable."),
+			tostring(errorExport or "Error history export is unavailable."),
+			"Startup report:\n" .. buildReport(),
+		}, "\n\n")
+		if exportBox ~= nil then
+			call(exportBox, "SetText", self.exportText)
+		end
+		return self.exportText
+	end
 
 	local function getContentFrame(tabId)
 		if type(window) ~= "table" or type(window.GetContentFrame) ~= "function" then
@@ -63,9 +167,8 @@ function DiagnosticsModule.new(context)
 			return false, "content frame unavailable"
 		end
 
-		local components = type(ui.components) == "table" and ui.components or nil
 		if components ~= nil and type(components.Card) == "function" then
-			local ok, card = pcall(components.Card, self.contentFrame, {
+			local ok, card = pcall(components.Card, components, self.contentFrame, {
 				size = udim2(1, -16, 0, 120) or nil,
 				position = udim2(0, 8, 0, 8) or nil,
 				height = 120,
@@ -107,16 +210,54 @@ function DiagnosticsModule.new(context)
 
 		local detailText = table.concat(lines, "\n")
 		if components ~= nil and type(components.Label) == "function" then
-			local ok, label = pcall(components.Label, self.contentFrame, {
+			local ok, label = pcall(components.Label, components, self.contentFrame, {
 				text = detailText,
 				position = udim2(0, 8, 0, 136) or nil,
-				size = udim2(1, -16, 0, 110) or nil,
+				size = udim2(1, -16, 0, 180) or nil,
 				textSize = 12,
 			})
 			if ok and label ~= nil then
 				self.uiObjects.detailLabel = label
+				detailLabel = label
 			end
 		end
+		if components ~= nil and type(components.Button) == "function" then
+			local ok, button = pcall(components.Button, components, self.contentFrame, {
+				text = "Refresh diagnostics",
+				position = udim2(0, 8, 0, 326),
+				size = udim2(0, 190, 0, 36),
+			})
+			if ok and button ~= nil then
+				call(button, "SetCallback", refreshReport)
+				self.uiObjects.refreshButton = button
+			end
+			local exportOk, exportButton = pcall(components.Button, components, self.contentFrame, {
+				text = "Prepare log export",
+				position = udim2(0, 206, 0, 326),
+				size = udim2(0, 190, 0, 36),
+			})
+			if exportOk and exportButton ~= nil then
+				call(exportButton, "SetCallback", exportLogs)
+				self.uiObjects.exportButton = exportButton
+			end
+		end
+		if components ~= nil and type(components.TextBox) == "function" then
+			local ok, box = pcall(components.TextBox, components, self.contentFrame, {
+				name = "DiagnosticExport",
+				text = "",
+				placeholder = "Use Prepare log export, then select and copy this text.",
+				position = udim2(0, 8, 0, 370),
+				size = udim2(1, -16, 0, 180),
+				height = 180,
+				multiLine = true,
+				clearTextOnFocus = false,
+			})
+			if ok and box ~= nil then
+				exportBox = box
+				self.uiObjects.exportBox = box
+			end
+		end
+		refreshReport()
 
 		self.initialised = true
 		return true
@@ -128,24 +269,35 @@ function DiagnosticsModule.new(context)
 			local ok, err = self:Init()
 			if not ok then return false, err end
 		end
-		if self.uiObjects.statusCard ~= nil and type(self.uiObjects.statusCard.SetVisible) == "function" then
-			pcall(self.uiObjects.statusCard.SetVisible, self.uiObjects.statusCard, true)
+		for _, object in pairs(self.uiObjects) do
+			call(object, "SetVisible", true)
 		end
-		if self.uiObjects.detailLabel ~= nil and type(self.uiObjects.detailLabel.SetVisible) == "function" then
-			pcall(self.uiObjects.detailLabel.SetVisible, self.uiObjects.detailLabel, true)
+		local signals = type(context.signals) == "table" and context.signals or {}
+		for _, signalName in ipairs({ "ModuleEnabled", "ModuleError", "StartupComplete", "ErrorReported" }) do
+			local signal = signals[signalName]
+			if signal ~= nil and type(signal.Connect) == "function" then
+				local ok, connection = pcall(signal.Connect, signal, refreshReport)
+				if ok and connection ~= nil then
+					table.insert(self.connections, connection)
+				end
+			end
 		end
+		refreshReport()
 		self.enabled = true
 		return true
 	end
 
 	function self:Disable()
 		if not self.enabled then return true end
-		if self.uiObjects.statusCard ~= nil and type(self.uiObjects.statusCard.SetVisible) == "function" then
-			pcall(self.uiObjects.statusCard.SetVisible, self.uiObjects.statusCard, false)
+		for _, object in pairs(self.uiObjects) do
+			call(object, "SetVisible", false)
 		end
-		if self.uiObjects.detailLabel ~= nil and type(self.uiObjects.detailLabel.SetVisible) == "function" then
-			pcall(self.uiObjects.detailLabel.SetVisible, self.uiObjects.detailLabel, false)
+		for _, connection in ipairs(self.connections) do
+			if type(connection.Disconnect) == "function" then
+				pcall(connection.Disconnect, connection)
+			end
 		end
+		self.connections = {}
 		self.enabled = false
 		return true
 	end
@@ -174,6 +326,8 @@ function DiagnosticsModule.new(context)
 			enabled = self.enabled,
 			destroyed = self.destroyed,
 			historyCount = #self.history,
+			exportAvailable = context.logger ~= nil and context.errors ~= nil,
+			assetStatus = ui and ui.assetStatus or {},
 		}
 	end
 

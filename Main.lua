@@ -50,6 +50,7 @@ function Luhub.buildUI(context)
 		error("UI startup requires context.ui to be initialized by Bootstrap")
 	end
 	local ui = context.ui
+	ui.assetStatus = ui.assetStatus or {}
 	if ui.window ~= nil then
 		if ui.ready == true and ui.status == "ready" then
 			return ui
@@ -106,6 +107,18 @@ function Luhub.buildUI(context)
 
 	local components = Components.new(context)
 	ui.components = components
+	ui.toggle = function(parent, opts)
+		return components:Toggle(parent, opts)
+	end
+	ui.slider = function(parent, opts)
+		return components:Slider(parent, opts)
+	end
+	ui.dropdown = function(parent, opts)
+		return components:Dropdown(parent, opts)
+	end
+	ui.searchBar = function(parent, opts)
+		return components:SearchBar(parent, opts)
+	end
 
 	local animation = AnimationManager.new(context)
 	ui.animation = animation
@@ -325,6 +338,9 @@ function Luhub.start(options)
 	})
 
 	local context, ok, errors = bootstrap:Start()
+	if context and context.ui and context.ui.loading and type(context.ui.loading.Hide) == "function" then
+		context.ui.loading:Hide()
+	end
 
 	return {
 		context = context,

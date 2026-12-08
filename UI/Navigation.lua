@@ -119,12 +119,23 @@ function Navigation.new(context, parent, dependencies)
 		if not tab or not tab.enabled then
 			return false
 		end
+		if type(window) == "table" then
+			if type(window.SelectContentFrame) == "function" then
+				local ok, selected = pcall(window.SelectContentFrame, window, id)
+				if not ok or selected ~= true then
+					return false
+				end
+			elseif type(window.GetContentFrame) == "function" then
+				local ok, frame = pcall(window.GetContentFrame, window, id)
+				if not ok or frame == nil then
+					return false
+				end
+				setProp(frame, "Visible", true)
+			end
+		end
 		self.selected = id
 		if self.sidebar then
 			self.sidebar:SetActive(id)
-		end
-		if type(window) == "table" and type(window.GetContentFrame) == "function" then
-			pcall(window.GetContentFrame, window, id)
 		end
 		for index = #self.listeners, 1, -1 do
 			local entry = self.listeners[index]

@@ -2,6 +2,7 @@ local RecordBrowser = {}
 RecordBrowser.__index = RecordBrowser
 
 local UNKNOWN = "Unknown / unverified"
+local DataUtils = require(script.Parent.Parent.Parent.Data.DataUtils)
 
 local function loadUI(name)
 	local candidates = {
@@ -279,7 +280,10 @@ function RecordBrowser.new(context, options)
 	end
 
 	function self:SetRecords(records)
-		self.records = type(records) == "table" and records or {}
+		if type(records) ~= "table" then
+			return nil, "records must be a table"
+		end
+		self.records = DataUtils.All(records)
 		if self.filter ~= nil and self.filterField ~= nil then
 			local values = { "All" }
 			local seen = { All = true }
@@ -364,7 +368,15 @@ function RecordBrowser.new(context, options)
 			string.format("%d of %d records%s", #visible, total, self.filterValue ~= "All" and (" - filter: " .. self.filterValue) or "")
 		)
 		if #visible == 0 then
-			call(self.detailTitle, "SetText", "No records")
+			self.selectedId = nil
+			assign(self.detailTitle, "Text", total == 0 and "No records available" or "No matching records")
+			assign(
+				self.detailBody,
+				"Text",
+				total == 0
+					and "No local records are available for this catalog."
+					or "Try a different search or clear the selected filters."
+			)
 		end
 		call(self, "Select", self.selectedId)
 		return #visible

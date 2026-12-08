@@ -21,6 +21,7 @@ local refreshButton = nil
 local contentFrame = nil
 local steppedConnection = nil
 local configConnections = {}
+local quickNavigationButtons = {}
 local refreshCount = 0
 local lastAutoRefresh = 0
 local uiBuilt = false
@@ -294,7 +295,30 @@ local function buildUI()
 		local live = update(result)
 		notify(live and "success" or "warn", "Dashboard", live and "Player data refreshed" or "Player data is unavailable")
 	end)
+	for _, link in ipairs({
+		{ tab = "farm", label = "Farm Assistant" },
+		{ tab = "quest", label = "Quest Catalog" },
+		{ tab = "fruits", label = "Fruit Catalog" },
+		{ tab = "weapons", label = "Weapon Catalog" },
+		{ tab = "settings", label = "Settings" },
+	}) do
+		local button = makeComponent("Button", contentFrame, {
+			name = "Dashboard_" .. link.tab,
+			text = link.label,
+			height = 36,
+		})
+		if button ~= nil then
+			callMethod(button, "SetCallback", function()
+				local navigation = type(contextRef) == "table" and contextRef.ui and contextRef.ui.navigation or nil
+				return callMethod(navigation, "Select", link.tab) == true
+			end)
+			table.insert(quickNavigationButtons, button)
+		end
+	end
 	for _, object in ipairs({ card, grid, equipment, session, refreshButton }) do
+		track(object)
+	end
+	for _, object in ipairs(quickNavigationButtons) do
 		track(object)
 	end
 	uiBuilt = true
@@ -450,6 +474,10 @@ function Dashboard.Destroy()
 	callMethod(equipment, "Destroy")
 	callMethod(session, "Destroy")
 	callMethod(refreshButton, "Destroy")
+	for _, button in ipairs(quickNavigationButtons) do
+		callMethod(button, "Destroy")
+	end
+	quickNavigationButtons = {}
 	card = nil
 	grid = nil
 	equipment = nil
@@ -478,6 +506,7 @@ function Dashboard.GetStatus()
 		statsGrid = callMethod(grid, "GetStatus") or {},
 		equipment = callMethod(equipment, "GetStatus") or {},
 		session = callMethod(session, "GetStatus") or {},
+		quickNavigationCount = #quickNavigationButtons,
 	}
 end
 

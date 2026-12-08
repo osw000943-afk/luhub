@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased — Blank UI and catalog recovery
+
+### Fixed
+- Made content-frame lookup side-effect free; only Navigation changes selected-frame visibility, so module initialization can no longer hide the Dashboard.
+- Bound existing component factories for both method-style and direct calls, fixing feature controls that were initialized without reaching their intended parent.
+- Normalized map-shaped catalogs before browsing and corrected skill/visual data-helper calls that returned empty results.
+- Dismissed the loading overlay after startup and added a hidden-by-default initial state.
+- Added searchable navigation, Dashboard/Home quick links, and refreshable Diagnostics with copyable log output.
+- Added themed image fallbacks and asset load status reporting.
+
+### Validation
+- Luau syntax compilation passed for all 95 source and test files.
+- Direct Luau smoke checks passed for Fruit/Weapon catalog normalization and deterministic map ordering.
+- Roblox Studio GUI/runtime regression tests remain pending; this is not a validated 6.1.0 release.
+
 ## [6.0.1] — Startup and Lifecycle Recovery
 
 ### Fixed

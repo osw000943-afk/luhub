@@ -1,47 +1,50 @@
-# Luhub 6.0.1 — Build and Verification Status
+# Luhub — Build and Verification Status
 
-## Current result
+## Release status
+
+- Source version remains **6.0.1**. Version 6.1.0 is not declared because Roblox
+  Studio validation is unavailable in this environment.
+- The working tree includes a blank-screen fix and usability/catalog repairs that
+  still require the Studio integration run before release.
+
+## Verification completed
 
 | Check | Result | Detail |
 |---|---|---|
-| Luau source and test syntax | PASS | Compiled all current modular source and test `.lua` files with `/tmp/luhub-luau/build/luau-compile`. |
-| ModuleManager focused runtime checks | PASS | Ran in the Luau CLI; covered UI context identity, missing-context failure and Enable gating, lifecycle transitions, Disable failure details, and module/manager Destroy error reporting. |
-| Standalone bundle | PASS | Generated from current Core/UI/Modules/Data source with `lua5.4 Build/build.lua . dist/Luhub-Standalone.lua dist/BUILD_REPORT.md`. |
-| Bundle compiler validation | PASS | Builder ran `luau-compile` on `dist/Luhub-Standalone.lua`. |
-| Internal bundle dependencies | PASS | 90 Lua sources, 105 resolved internal edges, 0 missing dependencies, 0 dependency cycles, and 16 Main registrations. |
-| Roblox Studio all-module integration | NOT RUN | `Tests/StudioUIDemo.client.lua` now tests all 16 modules, repeated startup, UI navigation, and cleanup. This environment has no Roblox client/Studio runtime. |
+| Luau syntax | PASS | `luau-compile` compiled all 95 `.lua` files in `Core/`, `UI/`, `Modules/`, `Data/`, and `Tests/`. |
+| Catalog normalization smoke test | PASS | Luau CLI verified non-empty Fruit/Weapon catalogs and deterministic map-key ordering. |
+| Standalone bundle | PASS | Canonical builder produced `dist/Luhub-Standalone.lua` from 90 Lua sources; 110 internal dependency edges, no missing dependencies/cycles, compiler PASS. |
+| Git whitespace check | PASS | `git diff --check` reported no whitespace errors. |
+| Roblox Studio GUI/runtime suite | NOT RUN | This environment has no Roblox client or Studio runtime. |
 
-The Studio integration result is intentionally not represented as a pass. Local compiler and ModuleManager checks cannot validate live `PlayerGui`, GUI rendering, device input, or Roblox service behavior.
+## Studio-only validation required
 
-## Startup and module status
+Run `Tests/StudioUIDemo.client.lua` from a Roblox Studio LocalScript context. It
+checks the 16-module startup and restart path, rendered tab content, all tab
+selection transitions, loading-overlay dismissal, and cleanup. The focused UI
+tests also exercise sidebar filtering and content-frame visibility semantics.
 
-- Expected module registrations: 16.
-- Startup summary reports actual registered, initialized, enabled, failed, and unresolved-error counts; values are not hardcoded.
-- Failed Init stages remain in ModuleManager error state. Enable is skipped for those modules.
-- Modules configured with `requiresUI` validate the shared ready context, Window identity/readiness, Window-owned frame registry, and their required tab frame.
-- Shutdown returns explicit failure details if module, UI, or config cleanup fails.
+Until that run passes, the following are unverified: actual rendering and input,
+mobile layout, image load/failure events, live service/player data, persisted
+settings/profile operations, and repeated runtime startup/shutdown.
 
-## Tests
+## Distribution
 
-| File | Scope |
-|---|---|
-| `Tests/ModuleTests.lua` | Lifecycle idempotence, failure-state retention, dependencies, Enable cleanup, missing UI context, and module destruction. |
-| `Tests/UITests.lua` | Window mount/frame preparation/reuse/destruction, Window-owned Sidebar, navigation selection callback, and UI components. |
-| `Tests/ConfigTests.lua` | Config persistence, recovery, defaults, export, and import. |
-| `Tests/DataTests.lua` | Quest and sea data helpers. |
-| `Tests/CleanupTests.lua` | Instance, connection, and property cleanup. |
-| `Tests/StudioUIDemo.client.lua` | Runs the focused tests and checks all 16 modules twice in Roblox Studio. |
+The canonical standalone bundle is generated from modular source with:
 
-Tests load modules through Roblox `require` paths or injected test doubles. They do not use `io.open`, `io.popen`, `loadstring`, `setfenv`, or process-exit APIs.
+```sh
+lua5.4 Build/build.lua . dist/Luhub-Standalone.lua dist/BUILD_REPORT.md
+```
 
-## Build output
+The checked-in distribution is refreshed from current source when this build
+command is run. `dist/BUILD_REPORT.md` records static dependency and compiler
+validation separately from Roblox runtime testing.
 
-- Source architecture remains multi-file under `Core/`, `UI/`, `Modules/`, and `Data/`.
-- Standalone entry loads `Main.lua` and calls `Luhub.start()` once.
-- Generated distribution: `dist/Luhub-Standalone.lua`.
-- Generated build details: `dist/BUILD_REPORT.md`.
-- The bundle is generated from current source by the checked-in canonical builder, `Build/bundle.lua`.
+## Data and runtime limits
 
-## Remaining verification
-
-Run `Tests/StudioUIDemo.client.lua` in Play mode in a Roblox Studio LocalScript context to verify the engine-backed acceptance criteria. No known source/build blocker remains, but that Studio-only result is pending.
+- Reference catalogs are community-concept/unverified data, not authoritative
+  live-game data. Do not treat requirements, rewards, mechanics, or stats as facts.
+- Runtime metrics and player information are shown only when supported by the
+  active Roblox client APIs; unavailable values must remain explicitly unavailable.
+- Local image files are not published Roblox asset IDs. Theme/text fallbacks are
+  provided when configured images are missing or fail to load.

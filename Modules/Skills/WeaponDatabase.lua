@@ -103,7 +103,7 @@ local function extract(data)
 	if type(source) == "table" then
 		local list = nil
 		if type(DataUtils) == "table" and type(DataUtils.All) == "function" then
-			local ok, result = pcall(DataUtils.All, DataUtils, source)
+			local ok, result = pcall(DataUtils.All, source)
 			if ok and type(result) == "table" then
 				list = result
 			end

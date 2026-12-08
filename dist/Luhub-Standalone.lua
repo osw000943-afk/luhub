@@ -5821,6 +5821,7 @@ local refreshButton = nil
 local contentFrame = nil
 local steppedConnection = nil
 local configConnections = {}
+local quickNavigationButtons = {}
 local refreshCount = 0
 local lastAutoRefresh = 0
 local uiBuilt = false
@@ -6094,7 +6095,30 @@ local function buildUI()
 		local live = update(result)
 		notify(live and "success" or "warn", "Dashboard", live and "Player data refreshed" or "Player data is unavailable")
 	end)
+	for _, link in ipairs({
+		{ tab = "farm", label = "Farm Assistant" },
+		{ tab = "quest", label = "Quest Catalog" },
+		{ tab = "fruits", label = "Fruit Catalog" },
+		{ tab = "weapons", label = "Weapon Catalog" },
+		{ tab = "settings", label = "Settings" },
+	}) do
+		local button = makeComponent("Button", contentFrame, {
+			name = "Dashboard_" .. link.tab,
+			text = link.label,
+			height = 36,
+		})
+		if button ~= nil then
+			callMethod(button, "SetCallback", function()
+				local navigation = type(contextRef) == "table" and contextRef.ui and contextRef.ui.navigation or nil
+				return callMethod(navigation, "Select", link.tab) == true
+			end)
+			table.insert(quickNavigationButtons, button)
+		end
+	end
 	for _, object in ipairs({ card, grid, equipment, session, refreshButton }) do
+		track(object)
+	end
+	for _, object in ipairs(quickNavigationButtons) do
 		track(object)
 	end
 	uiBuilt = true
@@ -6250,6 +6274,10 @@ function Dashboard.Destroy()
 	callMethod(equipment, "Destroy")
 	callMethod(session, "Destroy")
 	callMethod(refreshButton, "Destroy")
+	for _, button in ipairs(quickNavigationButtons) do
+		callMethod(button, "Destroy")
+	end
+	quickNavigationButtons = {}
 	card = nil
 	grid = nil
 	equipment = nil
@@ -6278,6 +6306,7 @@ function Dashboard.GetStatus()
 		statsGrid = callMethod(grid, "GetStatus") or {},
 		equipment = callMethod(equipment, "GetStatus") or {},
 		session = callMethod(session, "GetStatus") or {},
+		quickNavigationCount = #quickNavigationButtons,
 	}
 end
 
@@ -6334,9 +6363,113 @@ function DiagnosticsModule.new(context)
 	self.uiObjects = {}
 	self.history = {}
 	self.maxHistory = 100
+	self.reportText = ""
+	self.exportText = ""
 
 	local ui = type(context.ui) == "table" and context.ui or nil
 	local window = type(ui) == "table" and ui.window or nil
+	local components = type(ui) == "table" and ui.components or nil
+	local detailLabel = nil
+	local exportBox = nil
+
+	local function buildReport()
+		local lines = {
+			"Luhub " .. tostring(context.version or "unknown"),
+			"UI: " .. tostring(ui and ui.status or "unavailable"),
+		}
+		local snapshot = nil
+		local performance = type(context.moduleManager) == "table" and context.moduleManager:Get("Performance") or nil
+		if performance ~= nil and type(performance.GetSnapshot) == "function" then
+			snapshot = call(performance, "GetSnapshot")
+		end
+		if type(snapshot) == "table" then
+			table.insert(lines, string.format("FPS: %s | frame time: %s ms", textOf(snapshot.fps), textOf(snapshot.frameTime)))
+			table.insert(lines, string.format("Ping: %s | memory: %s", textOf(snapshot.ping), textOf(snapshot.memory)))
+		else
+			table.insert(lines, "Performance metrics are not available.")
+		end
+
+		local moduleManager = context.moduleManager
+		local modules = type(moduleManager) == "table" and call(moduleManager, "GetAll") or {}
+		local failedModules = {}
+		for _, moduleStatus in ipairs(modules or {}) do
+			if moduleStatus.status == "error" then
+				local failure = moduleStatus.failure or {}
+				table.insert(failedModules, string.format(
+					"%s: %s (%s)",
+					moduleStatus.name,
+					tostring(failure.stage or "unknown stage"),
+					tostring(moduleStatus.error or "unknown error")
+				))
+			end
+		end
+		table.insert(lines, string.format("Modules: %d registered; failures: %d", #modules, #failedModules))
+		for _, failure in ipairs(failedModules) do
+			table.insert(lines, failure)
+		end
+
+		local assets = type(ui) == "table" and ui.assetStatus or nil
+		if type(assets) == "table" then
+			local assetNames = {}
+			for name in pairs(assets) do
+				table.insert(assetNames, name)
+			end
+			table.sort(assetNames)
+			for _, name in ipairs(assetNames) do
+				local asset = assets[name]
+				table.insert(lines, string.format(
+					"Asset %s: %s%s",
+					name,
+					tostring(type(asset) == "table" and asset.status or "unknown"),
+					type(asset) == "table" and asset.detail and (" - " .. tostring(asset.detail)) or ""
+				))
+			end
+		end
+
+		local startupErrors = type(context.bootstrap) == "table" and context.bootstrap.startupErrors or {}
+		table.insert(lines, "Startup errors: " .. tostring(#startupErrors))
+		for _, message in ipairs(startupErrors) do
+			table.insert(lines, tostring(message))
+		end
+
+		local errors = type(context.errors) == "table" and call(context.errors, "GetErrors") or {}
+		table.insert(lines, "Recent errors:")
+		for index = math.max(1, #errors - 4), #errors do
+			local entry = errors[index]
+			table.insert(lines, string.format("%s: %s", tostring(entry.module or "unknown"), tostring(entry.message or "unknown error")))
+		end
+		return table.concat(lines, "\n")
+	end
+
+	local function refreshReport()
+		self.reportText = buildReport()
+		if detailLabel ~= nil then
+			call(detailLabel, "SetText", self.reportText)
+		end
+		local modules = call(context.moduleManager, "GetAll") or {}
+		local startupErrors = type(context.bootstrap) == "table" and context.bootstrap.startupErrors or {}
+		call(self.uiObjects.statusCard, "SetBody", string.format(
+			"UI: %s | Modules: %d | Startup errors: %d",
+			tostring(ui and ui.status or "unavailable"),
+			#modules,
+			#startupErrors
+		))
+		return self.reportText
+	end
+
+	local function exportLogs()
+		local loggerExport = type(context.logger) == "table" and call(context.logger, "Export") or nil
+		local errorExport = type(context.errors) == "table" and call(context.errors, "Export") or nil
+		self.exportText = table.concat({
+			tostring(loggerExport or "Logger export is unavailable."),
+			tostring(errorExport or "Error history export is unavailable."),
+			"Startup report:\n" .. buildReport(),
+		}, "\n\n")
+		if exportBox ~= nil then
+			call(exportBox, "SetText", self.exportText)
+		end
+		return self.exportText
+	end
 
 	local function getContentFrame(tabId)
 		if type(window) ~= "table" or type(window.GetContentFrame) ~= "function" then
@@ -6354,9 +6487,8 @@ function DiagnosticsModule.new(context)
 			return false, "content frame unavailable"
 		end
 
-		local components = type(ui.components) == "table" and ui.components or nil
 		if components ~= nil and type(components.Card) == "function" then
-			local ok, card = pcall(components.Card, self.contentFrame, {
+			local ok, card = pcall(components.Card, components, self.contentFrame, {
 				size = udim2(1, -16, 0, 120) or nil,
 				position = udim2(0, 8, 0, 8) or nil,
 				height = 120,
@@ -6398,16 +6530,54 @@ function DiagnosticsModule.new(context)
 
 		local detailText = table.concat(lines, "\n")
 		if components ~= nil and type(components.Label) == "function" then
-			local ok, label = pcall(components.Label, self.contentFrame, {
+			local ok, label = pcall(components.Label, components, self.contentFrame, {
 				text = detailText,
 				position = udim2(0, 8, 0, 136) or nil,
-				size = udim2(1, -16, 0, 110) or nil,
+				size = udim2(1, -16, 0, 180) or nil,
 				textSize = 12,
 			})
 			if ok and label ~= nil then
 				self.uiObjects.detailLabel = label
+				detailLabel = label
 			end
 		end
+		if components ~= nil and type(components.Button) == "function" then
+			local ok, button = pcall(components.Button, components, self.contentFrame, {
+				text = "Refresh diagnostics",
+				position = udim2(0, 8, 0, 326),
+				size = udim2(0, 190, 0, 36),
+			})
+			if ok and button ~= nil then
+				call(button, "SetCallback", refreshReport)
+				self.uiObjects.refreshButton = button
+			end
+			local exportOk, exportButton = pcall(components.Button, components, self.contentFrame, {
+				text = "Prepare log export",
+				position = udim2(0, 206, 0, 326),
+				size = udim2(0, 190, 0, 36),
+			})
+			if exportOk and exportButton ~= nil then
+				call(exportButton, "SetCallback", exportLogs)
+				self.uiObjects.exportButton = exportButton
+			end
+		end
+		if components ~= nil and type(components.TextBox) == "function" then
+			local ok, box = pcall(components.TextBox, components, self.contentFrame, {
+				name = "DiagnosticExport",
+				text = "",
+				placeholder = "Use Prepare log export, then select and copy this text.",
+				position = udim2(0, 8, 0, 370),
+				size = udim2(1, -16, 0, 180),
+				height = 180,
+				multiLine = true,
+				clearTextOnFocus = false,
+			})
+			if ok and box ~= nil then
+				exportBox = box
+				self.uiObjects.exportBox = box
+			end
+		end
+		refreshReport()
 
 		self.initialised = true
 		return true
@@ -6419,24 +6589,35 @@ function DiagnosticsModule.new(context)
 			local ok, err = self:Init()
 			if not ok then return false, err end
 		end
-		if self.uiObjects.statusCard ~= nil and type(self.uiObjects.statusCard.SetVisible) == "function" then
-			pcall(self.uiObjects.statusCard.SetVisible, self.uiObjects.statusCard, true)
+		for _, object in pairs(self.uiObjects) do
+			call(object, "SetVisible", true)
 		end
-		if self.uiObjects.detailLabel ~= nil and type(self.uiObjects.detailLabel.SetVisible) == "function" then
-			pcall(self.uiObjects.detailLabel.SetVisible, self.uiObjects.detailLabel, true)
+		local signals = type(context.signals) == "table" and context.signals or {}
+		for _, signalName in ipairs({ "ModuleEnabled", "ModuleError", "StartupComplete", "ErrorReported" }) do
+			local signal = signals[signalName]
+			if signal ~= nil and type(signal.Connect) == "function" then
+				local ok, connection = pcall(signal.Connect, signal, refreshReport)
+				if ok and connection ~= nil then
+					table.insert(self.connections, connection)
+				end
+			end
 		end
+		refreshReport()
 		self.enabled = true
 		return true
 	end
 
 	function self:Disable()
 		if not self.enabled then return true end
-		if self.uiObjects.statusCard ~= nil and type(self.uiObjects.statusCard.SetVisible) == "function" then
-			pcall(self.uiObjects.statusCard.SetVisible, self.uiObjects.statusCard, false)
+		for _, object in pairs(self.uiObjects) do
+			call(object, "SetVisible", false)
 		end
-		if self.uiObjects.detailLabel ~= nil and type(self.uiObjects.detailLabel.SetVisible) == "function" then
-			pcall(self.uiObjects.detailLabel.SetVisible, self.uiObjects.detailLabel, false)
+		for _, connection in ipairs(self.connections) do
+			if type(connection.Disconnect) == "function" then
+				pcall(connection.Disconnect, connection)
+			end
 		end
+		self.connections = {}
 		self.enabled = false
 		return true
 	end
@@ -6465,6 +6646,8 @@ function DiagnosticsModule.new(context)
 			enabled = self.enabled,
 			destroyed = self.destroyed,
 			historyCount = #self.history,
+			exportAvailable = context.logger ~= nil and context.errors ~= nil,
+			assetStatus = ui and ui.assetStatus or {},
 		}
 	end
 
@@ -11526,6 +11709,7 @@ local RecordBrowser = {}
 RecordBrowser.__index = RecordBrowser
 
 local UNKNOWN = "Unknown / unverified"
+local DataUtils = __bundleRequire("Data/DataUtils.lua")
 
 local function loadUI(name)
 	local candidates = {
@@ -11803,7 +11987,10 @@ function RecordBrowser.new(context, options)
 	end
 
 	function self:SetRecords(records)
-		self.records = type(records) == "table" and records or {}
+		if type(records) ~= "table" then
+			return nil, "records must be a table"
+		end
+		self.records = DataUtils.All(records)
 		if self.filter ~= nil and self.filterField ~= nil then
 			local values = { "All" }
 			local seen = { All = true }
@@ -11888,7 +12075,15 @@ function RecordBrowser.new(context, options)
 			string.format("%d of %d records%s", #visible, total, self.filterValue ~= "All" and (" - filter: " .. self.filterValue) or "")
 		)
 		if #visible == 0 then
-			call(self.detailTitle, "SetText", "No records")
+			self.selectedId = nil
+			assign(self.detailTitle, "Text", total == 0 and "No records available" or "No matching records")
+			assign(
+				self.detailBody,
+				"Text",
+				total == 0
+					and "No local records are available for this catalog."
+					or "Try a different search or clear the selected filters."
+			)
 		end
 		call(self, "Select", self.selectedId)
 		return #visible
@@ -12223,6 +12418,14 @@ local Home = {}
 
 local moduleName = "Home"
 local tabId = "home"
+local QUICK_LINKS = {
+	{ id = "dashboard", label = "Open Dashboard" },
+	{ id = "farm", label = "Farm Assistant" },
+	{ id = "quest", label = "Quest Catalog" },
+	{ id = "fruits", label = "Fruit Catalog" },
+	{ id = "weapons", label = "Weapon Catalog" },
+	{ id = "settings", label = "Settings" },
+}
 
 local function textOf(value)
 	if value == nil then
@@ -12261,6 +12464,7 @@ function Home.new(context)
 	self.contentFrame = nil
 	self.welcomeCard = nil
 	self.versionLabel = nil
+	self.quickLinks = {}
 	self.initialised = false
 	self.enabled = false
 	self.destroyed = false
@@ -12308,13 +12512,33 @@ function Home.new(context)
 
 		if components ~= nil and type(components.Label) == "function" then
 			local ok, label = pcall(components.Label, self.contentFrame, {
-				text = string.format("Luhub v%s  |  Build: Blox Fruits  |  Status: Ready", textOf(context.version or "6.0.1")),
+				text = string.format("Luhub v%s  |  Build: Blox Fruits", textOf(context.version or "N/A")),
 				position = udim2 and udim2(0, 8, 0, 186) or nil,
 				size = udim2 and udim2(1, -16, 0, 18) or nil,
 				textSize = 12,
 			})
 			if ok and label ~= nil then
 				self.versionLabel = label
+			end
+		end
+
+		if components ~= nil and type(components.Button) == "function" then
+			for index, link in ipairs(QUICK_LINKS) do
+				local ok, button = pcall(components.Button, self.contentFrame, {
+					name = "Home_" .. link.id,
+					text = link.label,
+					size = udim2 and udim2(1, -16, 0, 38) or nil,
+					position = udim2 and udim2(0, 8, 0, 220 + (index - 1) * 46) or nil,
+					height = 38,
+				})
+				if ok and button ~= nil then
+					call(button, "SetCallback", function()
+						local navigation = type(ui) == "table" and ui.navigation or nil
+						local selected = call(navigation, "Select", link.id)
+						return selected == true
+					end)
+					table.insert(self.quickLinks, button)
+				end
 			end
 		end
 
@@ -12338,6 +12562,9 @@ function Home.new(context)
 		if self.versionLabel ~= nil and type(self.versionLabel.SetVisible) == "function" then
 			pcall(self.versionLabel.SetVisible, self.versionLabel, true)
 		end
+		for _, button in ipairs(self.quickLinks) do
+			call(button, "SetVisible", true)
+		end
 		self.enabled = true
 		return true
 	end
@@ -12352,6 +12579,9 @@ function Home.new(context)
 		if self.versionLabel ~= nil and type(self.versionLabel.SetVisible) == "function" then
 			pcall(self.versionLabel.SetVisible, self.versionLabel, false)
 		end
+		for _, button in ipairs(self.quickLinks) do
+			call(button, "SetVisible", false)
+		end
 		self.enabled = false
 		return true
 	end
@@ -12364,6 +12594,10 @@ function Home.new(context)
 		if self.versionLabel ~= nil and type(self.versionLabel.Destroy) == "function" then
 			pcall(self.versionLabel.Destroy, self.versionLabel)
 		end
+		for _, button in ipairs(self.quickLinks) do
+			call(button, "Destroy")
+		end
+		self.quickLinks = {}
 		self.welcomeCard = nil
 		self.versionLabel = nil
 		self.contentFrame = nil
@@ -12379,6 +12613,7 @@ function Home.new(context)
 			initialised = self.initialised,
 			enabled = self.enabled,
 			destroyed = self.destroyed,
+			quickLinks = #self.quickLinks,
 		}
 	end
 
@@ -19434,6 +19669,10 @@ local okTheme, Theme = pcall(require, script.Parent.ThemeManager)
 if not okTheme then
 	Theme = nil
 end
+local Toggle = __bundleRequire("UI/Toggle.lua")
+local Slider = __bundleRequire("UI/Slider.lua")
+local Dropdown = __bundleRequire("UI/Dropdown.lua")
+local SearchBar = __bundleRequire("UI/SearchBar.lua")
 
 local FALLBACK_COLORS = {
 	Background = { 18, 18, 28 },
@@ -19646,13 +19885,28 @@ function Components.new(context)
 	self.context = context
 	self.theme = resolveTheme(context, {})
 	local theme = self.theme
+	local layoutOffsets = setmetatable({}, { __mode = "k" })
+	local function flowPosition(parent, height)
+		local y = layoutOffsets[parent] or 0
+		layoutOffsets[parent] = y + height + 8
+		return UDim2.new(0, 8, 0, y + 8)
+	end
+	local function controlOptions(opts)
+		local result = {}
+		for key, value in pairs(opts or {}) do
+			result[key] = value
+		end
+		result.context = result.context or context
+		result.theme = result.theme or theme
+		return result
+	end
 
 	function self:Label(parent, opts)
 		opts = opts or {}
 		local root = create("TextLabel")
 		assign(root, "Name", opts.name or "Label")
 		assign(root, "Size", opts.size or UDim2.new(1, 0, 0, opts.height or 24))
-		assign(root, "Position", opts.position or UDim2.new(0, 0, 0, 0))
+		assign(root, "Position", opts.position or flowPosition(parent, opts.height or 24))
 		assign(root, "TextColor3", colorOf(theme, opts.textColor, "Text"))
 		assign(root, "TextSize", opts.textSize or 14)
 		assign(root, "TextXAlignment", opts.textXAlignment)
@@ -19672,7 +19926,7 @@ function Components.new(context)
 		local root = create("Frame")
 		assign(root, "Name", opts.name or "Card")
 		assign(root, "Size", opts.size or UDim2.new(1, 0, 0, opts.height or 120))
-		assign(root, "Position", opts.position or UDim2.new(0, 0, 0, 0))
+		assign(root, "Position", opts.position or flowPosition(parent, opts.height or 120))
 		paint(root, theme:Get("Surface"), opts.transparency or 0.06)
 		corner(root, opts.cornerRadius or 12)
 		assign(root, "Parent", parent)
@@ -19730,7 +19984,7 @@ function Components.new(context)
 		local root = create("TextButton")
 		assign(root, "Name", opts.name or "Button")
 		assign(root, "Size", opts.size or UDim2.new(1, 0, 0, opts.height or 38))
-		assign(root, "Position", opts.position or UDim2.new(0, 0, 0, 0))
+		assign(root, "Position", opts.position or flowPosition(parent, opts.height or 38))
 		assign(root, "TextColor3", theme:Get("Text"))
 		assign(root, "TextSize", opts.textSize or 14)
 		corner(root, opts.cornerRadius or 10)
@@ -19770,7 +20024,7 @@ function Components.new(context)
 		local root = create("Frame")
 		assign(root, "Name", opts.name or "Progress")
 		assign(root, "Size", opts.size or UDim2.new(1, 0, 0, opts.height or 48))
-		assign(root, "Position", opts.position or UDim2.new(0, 0, 0, 0))
+		assign(root, "Position", opts.position or flowPosition(parent, opts.height or 48))
 		paint(root, theme:Get("Surface"), opts.transparency or 0.06)
 		corner(root, opts.cornerRadius or 8)
 		assign(root, "Parent", parent)
@@ -19836,7 +20090,7 @@ function Components.new(context)
 		local root = create("Frame")
 		assign(root, "Name", opts.name or "Badge")
 		assign(root, "Size", opts.size or UDim2.new(0, opts.width or 80, 0, opts.height or 24))
-		assign(root, "Position", opts.position or UDim2.new(0, 0, 0, 0))
+		assign(root, "Position", opts.position or flowPosition(parent, opts.height or 24))
 		paint(root, colorOf(theme, opts.color, "Accent"), opts.transparency or 0.1)
 		corner(root, opts.cornerRadius or 8)
 		assign(root, "Parent", parent)
@@ -19860,7 +20114,7 @@ function Components.new(context)
 		local root = create("Frame")
 		assign(root, "Name", opts.name or "Section")
 		assign(root, "Size", opts.size or UDim2.new(1, 0, 0, opts.height or 160))
-		assign(root, "Position", opts.position or UDim2.new(0, 0, 0, 0))
+		assign(root, "Position", opts.position or flowPosition(parent, opts.height or 160))
 		paint(root, theme:Get("Surface"), opts.transparency or 0.06)
 		corner(root, opts.cornerRadius or 12)
 		assign(root, "Parent", parent)
@@ -19895,7 +20149,7 @@ function Components.new(context)
 		local root = create("Frame")
 		assign(root, "Name", "Divider")
 		assign(root, "Size", UDim2.new(1, 0, 0, 1))
-		assign(root, "Position", UDim2.new(0, 0, 0, 0))
+		assign(root, "Position", flowPosition(parent, 1))
 		paint(root, theme:Get("Border"), 0.1)
 		assign(root, "Parent", parent)
 		local object = baseObject(context, "Divider", root, nil)
@@ -19908,7 +20162,7 @@ function Components.new(context)
 		local root = create("Frame")
 		assign(root, "Name", opts.name or "IconLabel")
 		assign(root, "Size", opts.size or UDim2.new(1, 0, 0, opts.height or 32))
-		assign(root, "Position", opts.position or UDim2.new(0, 0, 0, 0))
+		assign(root, "Position", opts.position or flowPosition(parent, opts.height or 32))
 		paint(root, theme:Get("Background"), 1)
 		assign(root, "Parent", parent)
 
@@ -19942,7 +20196,7 @@ function Components.new(context)
 		local root = create("Frame")
 		assign(root, "Name", opts.name or "StatTile")
 		assign(root, "Size", opts.size or UDim2.new(0, opts.width or 140, 0, opts.height or 80))
-		assign(root, "Position", opts.position or UDim2.new(0, 0, 0, 0))
+		assign(root, "Position", opts.position or flowPosition(parent, opts.height or 80))
 		paint(root, theme:Get("Surface"), opts.transparency or 0.06)
 		corner(root, opts.cornerRadius or 10)
 		assign(root, "Parent", parent)
@@ -19978,11 +20232,14 @@ function Components.new(context)
 		local root = create("TextBox")
 		assign(root, "Name", opts.name or "TextBox")
 		assign(root, "Size", opts.size or UDim2.new(1, 0, 0, opts.height or 36))
-		assign(root, "Position", opts.position or UDim2.new(0, 0, 0, 0))
+		assign(root, "Position", opts.position or flowPosition(parent, opts.height or 36))
 		assign(root, "TextColor3", theme:Get("Text"))
 		assign(root, "TextSize", opts.textSize or 14)
 		assign(root, "PlaceholderText", opts.placeholder or "")
 		assign(root, "PlaceholderColor3", theme:Get("SecondaryText"))
+		assign(root, "MultiLine", opts.multiLine == true)
+		assign(root, "TextWrapped", opts.textWrapped == true)
+		assign(root, "ClearTextOnFocus", opts.clearTextOnFocus ~= false)
 		paint(root, theme:Get("SecondarySurface"), opts.transparency or 0.1)
 		corner(root, opts.cornerRadius or 8)
 		assign(root, "Parent", parent)
@@ -19991,6 +20248,22 @@ function Components.new(context)
 		object:SetText(opts.text or "")
 		object:SetVisible(opts.visible ~= false)
 		return object
+	end
+
+	function self:Toggle(parent, opts)
+		return Toggle.new(parent, controlOptions(opts))
+	end
+
+	function self:Slider(parent, opts)
+		return Slider.new(parent, controlOptions(opts))
+	end
+
+	function self:Dropdown(parent, opts)
+		return Dropdown.new(parent, controlOptions(opts))
+	end
+
+	function self:SearchBar(parent, opts)
+		return SearchBar.new(parent, controlOptions(opts))
 	end
 
 	function self:EmptyState(parent, opts)
@@ -20030,6 +20303,18 @@ function Components.new(context)
 	function self:Destroy()
 		self.context = nil
 		self.theme = nil
+	end
+
+	for name, method in pairs(self) do
+		if type(method) == "function" then
+			local original = method
+			self[name] = function(first, ...)
+				if first == self then
+					return original(self, ...)
+				end
+				return original(self, first, ...)
+			end
+		end
 	end
 
 	return self
@@ -20149,7 +20434,7 @@ function LoadingScreen.new(context, parent)
 	assign(root, "Position", UDim2.new(0, 0, 0, 0))
 	paint(root, theme:Get("Background"), 0.02)
 	assign(root, "ZIndex", 30)
-	assign(root, "Visible", opts.visible ~= false)
+	assign(root, "Visible", opts.visible == true)
 	assign(root, "Parent", parent)
 
 	local panel = create("Frame")
@@ -20208,7 +20493,7 @@ function LoadingScreen.new(context, parent)
 	self.instance = root
 	self.progress = 0
 	self.message = opts.message or ""
-	self.visible = opts.visible ~= false
+	self.visible = opts.visible == true
 	local destroyed = false
 
 	function self:SetProgress(value)
@@ -20865,6 +21150,16 @@ local function udim(scale, offset)
 	return { Scale = scale, Offset = offset }
 end
 
+local function vector2(x, y)
+	if type(Vector2) == "table" and type(Vector2.new) == "function" then
+		local ok, value = pcall(Vector2.new, x, y)
+		if ok then
+			return value
+		end
+	end
+	return { X = x, Y = y }
+end
+
 local function setProp(instance, property, value)
 	if instance == nil then
 		return false
@@ -20906,6 +21201,8 @@ function Sidebar.new(window, context)
 	self.active = nil
 	self.connections = {}
 	self.destroyed = false
+	self.searchText = ""
+	self.visibleOrder = {}
 
 	local function track(instance)
 		if instance == nil then
@@ -20948,6 +21245,20 @@ function Sidebar.new(window, context)
 			setProp(corner, "CornerRadius", udim(0, 10))
 			corner.Parent = self.frame
 		end
+		self.searchBox = track(create("TextBox"))
+		if self.searchBox then
+			setProp(self.searchBox, "Name", "NavigationSearch")
+			setProp(self.searchBox, "Size", udim2(1, -16, 0, 32))
+			setProp(self.searchBox, "Position", udim2(0, 8, 0, 6))
+			setProp(self.searchBox, "PlaceholderText", "Search navigation")
+			setProp(self.searchBox, "Text", "")
+			setProp(self.searchBox, "ClearTextOnFocus", false)
+			setProp(self.searchBox, "TextColor3", themeColor(context, "Text", rgb(0.95, 0.94, 0.98)))
+			setProp(self.searchBox, "PlaceholderColor3", themeColor(context, "SecondaryText", rgb(0.62, 0.6, 0.7)))
+			setProp(self.searchBox, "BackgroundColor3", themeColor(context, "SecondarySurface", rgb(0.15, 0.11, 0.22)))
+			setProp(self.searchBox, "BorderSizePixel", 0)
+			setProp(self.searchBox, "Parent", self.frame)
+		end
 	end
 
 	function self:SetEmbedded(embedded)
@@ -20967,13 +21278,54 @@ function Sidebar.new(window, context)
 			end
 			return orderA < orderB
 		end)
-		for index, id in ipairs(self.order) do
+		self.visibleOrder = {}
+		for _, id in ipairs(self.order) do
 			local item = self.items[id]
 			if item and item.button then
-				setProp(item.button, "Position", udim2(0, 4, 0, (index - 1) * 42 + 4))
+				local searchable = string.lower(item.label .. " " .. item.id)
+				local visible = self.searchText == "" or string.find(searchable, self.searchText, 1, true) ~= nil
+				setProp(item.button, "Visible", visible)
+				if visible then
+					table.insert(self.visibleOrder, id)
+					setProp(item.button, "Position", udim2(0, 4, 0, (#self.visibleOrder - 1) * 42 + 44))
+				end
 			end
 		end
-		setProp(self.frame, "CanvasSize", udim2(0, 0, 0, math.max(#self.order * 42 + 8, 0)))
+		setProp(self.frame, "CanvasSize", udim2(0, 0, 0, math.max(#self.visibleOrder * 42 + 48, 0)))
+	end
+
+	function self:SetSearch(query)
+		if self.destroyed then
+			return 0
+		end
+		self.searchText = string.lower(tostring(query or ""):gsub("^%s+", ""):gsub("%s+$", ""))
+		layout()
+		setProp(self.frame, "CanvasPosition", vector2(0, 0))
+		return #self.visibleOrder
+	end
+
+	function self:GetVisibleItems()
+		local result = {}
+		for index, id in ipairs(self.visibleOrder) do
+			result[index] = id
+		end
+		return result
+	end
+
+	function self:GetSearchBox()
+		return self.searchBox
+	end
+
+	if self.searchBox and type(self.searchBox.GetPropertyChangedSignal) == "function" then
+		local okSignal, signal = pcall(self.searchBox.GetPropertyChangedSignal, self.searchBox, "Text")
+		if okSignal and signal and type(signal.Connect) == "function" then
+			local okConnection, connection = pcall(signal.Connect, signal, function()
+				self:SetSearch(self.searchBox.Text)
+			end)
+			if okConnection and connection then
+				table.insert(self.connections, connection)
+			end
+		end
 	end
 
 	function self:AddItem(opts)
@@ -21109,6 +21461,9 @@ function Sidebar.new(window, context)
 		self.order = {}
 		self.context = nil
 		self.window = nil
+		if self.frame and type(self.frame.Destroy) == "function" then
+			pcall(self.frame.Destroy, self.frame)
+		end
 	end
 
 	return self
@@ -21243,12 +21598,23 @@ function Navigation.new(context, parent, dependencies)
 		if not tab or not tab.enabled then
 			return false
 		end
+		if type(window) == "table" then
+			if type(window.SelectContentFrame) == "function" then
+				local ok, selected = pcall(window.SelectContentFrame, window, id)
+				if not ok or selected ~= true then
+					return false
+				end
+			elseif type(window.GetContentFrame) == "function" then
+				local ok, frame = pcall(window.GetContentFrame, window, id)
+				if not ok or frame == nil then
+					return false
+				end
+				setProp(frame, "Visible", true)
+			end
+		end
 		self.selected = id
 		if self.sidebar then
 			self.sidebar:SetActive(id)
-		end
-		if type(window) == "table" and type(window.GetContentFrame) == "function" then
-			pcall(window.GetContentFrame, window, id)
 		end
 		for index = #self.listeners, 1, -1 do
 			local entry = self.listeners[index]
@@ -21815,6 +22181,15 @@ local function connectButton(button, callback)
 	return connections
 end
 
+local function setAssetStatus(context, name, status, detail)
+	local ui = context and context.ui
+	if type(ui) ~= "table" then
+		return
+	end
+	ui.assetStatus = ui.assetStatus or {}
+	ui.assetStatus[name] = { status = status, detail = detail }
+end
+
 function Header.new(window, context)
 	context = context or {}
 	local self = {}
@@ -21869,6 +22244,43 @@ function Header.new(window, context)
 			setProp(self.logo, "Position", udim2(0, 12, 0.5, -18))
 			setProp(self.logo, "BackgroundTransparency", 1)
 			setProp(self.logo, "Parent", self.frame)
+			self.logoFallback = track(create("TextLabel"))
+			if self.logoFallback then
+				setProp(self.logoFallback, "Name", "LogoFallback")
+				setProp(self.logoFallback, "Text", "LUHUB")
+				setProp(self.logoFallback, "Size", udim2(0, 92, 0, 36))
+				setProp(self.logoFallback, "Position", udim2(0, 12, 0.5, -18))
+				setProp(self.logoFallback, "BackgroundTransparency", 1)
+				setProp(self.logoFallback, "Font", font("GothamBold"))
+				setProp(self.logoFallback, "TextColor3", accent)
+				setProp(self.logoFallback, "Visible", false)
+				setProp(self.logoFallback, "Parent", self.frame)
+			end
+			local loadedSignal = self.logo.ImageLoaded
+			if loadedSignal and type(loadedSignal.Connect) == "function" then
+				local ok, connection = pcall(loadedSignal.Connect, loadedSignal, function()
+					setAssetStatus(context, "menu", "loaded")
+				end)
+				if ok and connection then
+					table.insert(self.connections, connection)
+				end
+			end
+			local failedSignal = self.logo.ImageFailed
+			if failedSignal and type(failedSignal.Connect) == "function" then
+				local ok, connection = pcall(failedSignal.Connect, failedSignal, function(message)
+					setProp(self.logo, "Visible", false)
+					setProp(self.logoFallback, "Visible", self.logoFallback ~= nil)
+					setAssetStatus(context, "menu", "failed", tostring(message or "Roblox could not load the configured image"))
+					local logger = context.logger
+					if type(logger) == "table" and type(logger.Warn) == "function" then
+						logger:Warn("menu asset failed to load; using text fallback", { asset = "menu", detail = tostring(message) })
+					end
+				end)
+				if ok and connection then
+					table.insert(self.connections, connection)
+				end
+			end
+			setAssetStatus(context, "menu", "loading")
 		end
 	else
 		self.logo = track(create("TextLabel"))
@@ -21888,6 +22300,7 @@ function Header.new(window, context)
 			end
 			setProp(self.logo, "Parent", self.frame)
 		end
+		setAssetStatus(context, "menu", type(menu) == "string" and menu ~= "" and not useMenuImage and "disabled" or "unconfigured")
 	end
 
 	self.titleLabel = track(create("TextLabel"))
@@ -22123,6 +22536,15 @@ local function enumValue(groupName, name)
 	return ok and value or nil
 end
 
+local function setAssetStatus(context, name, status, detail)
+	local ui = context and context.ui
+	if type(ui) ~= "table" then
+		return
+	end
+	ui.assetStatus = ui.assetStatus or {}
+	ui.assetStatus[name] = { status = status, detail = detail }
+end
+
 local function readPart(value, path, fallback)
 	if value == nil then
 		return fallback
@@ -22317,11 +22739,6 @@ function Window.new(context)
 			return nil
 		end
 		local id = tabId
-		for key, frame in pairs(self.frames) do
-			if key ~= id then
-				setProp(frame, "Visible", false)
-			end
-		end
 		local frame = self.frames[id]
 		if not frame then
 			frame = create("ScrollingFrame") or create("Frame")
@@ -22335,6 +22752,9 @@ function Window.new(context)
 			setProp(frame, "Position", udim2(0, 0, 0, 0))
 			setProp(frame, "CanvasSize", udim2(0, 0, 1, 0))
 			setProp(frame, "ScrollBarThickness", 6)
+			setProp(frame, "AutomaticCanvasSize", enumValue("AutomaticSize", "Y"))
+			setProp(frame, "ScrollingDirection", enumValue("ScrollingDirection", "Y"))
+			setProp(frame, "Visible", self.selectedTab == id)
 			setProp(frame, "Parent", self.contentContainer)
 			if getProp(frame, "Parent") ~= self.contentContainer then
 				pcall(frame.Destroy, frame)
@@ -22342,13 +22762,29 @@ function Window.new(context)
 			end
 			self.frames[id] = frame
 		end
-		setProp(frame, "Visible", true)
-		self.selectedTab = id
 		return frame
 	end
 
 	function self:GetContentFrames()
 		return self.frames
+	end
+
+	function self:SelectContentFrame(tabId)
+		if self.destroyed then
+			return false
+		end
+		if type(tabId) ~= "string" or tabId == "" then
+			return false
+		end
+		local frame = self.frames[tabId] or self:GetContentFrame(tabId)
+		if frame == nil then
+			return false
+		end
+		self.selectedTab = tabId
+		for id, contentFrame in pairs(self.frames) do
+			setProp(contentFrame, "Visible", id == tabId)
+		end
+		return true
 	end
 
 	function self:PrepareContentFrames(tabIds)
@@ -22498,6 +22934,7 @@ function Window.new(context)
 		assets = {}
 	end
 	local backgroundId = assets.background
+	local useBackground = assets.useBackgroundImage ~= false
 	self.backgroundImage = track(create("ImageLabel"))
 	if self.backgroundImage then
 		setProp(self.backgroundImage, "Name", "Background")
@@ -22507,15 +22944,41 @@ function Window.new(context)
 		setProp(self.backgroundImage, "ImageTransparency", 0)
 		setProp(self.backgroundImage, "Parent", self.mainFrame)
 		setProp(self.backgroundImage, "ZIndex", 1)
-		if type(backgroundId) == "string" and backgroundId ~= "" then
+		if useBackground and type(backgroundId) == "string" and backgroundId ~= "" then
+			setAssetStatus(context, "background", "loading")
 			setProp(self.backgroundImage, "Image", backgroundId)
 			setProp(self.backgroundImage, "ScaleType", enumValue("ScaleType", "Crop"))
+			local loadedSignal = getProp(self.backgroundImage, "ImageLoaded")
+			if loadedSignal and type(loadedSignal.Connect) == "function" then
+				connect(loadedSignal, function()
+					setAssetStatus(context, "background", "loaded")
+				end)
+			end
+			local failedSignal = getProp(self.backgroundImage, "ImageFailed")
+			if failedSignal and type(failedSignal.Connect) == "function" then
+				connect(failedSignal, function(message)
+					setProp(self.backgroundImage, "Image", "")
+					setProp(self.backgroundImage, "ImageTransparency", 1)
+					setProp(self.backgroundImage, "BackgroundColor3", themeColor(context, "Background", rgb(0.04, 0.03, 0.06)))
+					setProp(self.backgroundImage, "BackgroundTransparency", 0)
+					setAssetStatus(context, "background", "failed", tostring(message or "Roblox could not load the configured image"))
+					local logger = context.logger
+					if type(logger) == "table" and type(logger.Warn) == "function" then
+						logger:Warn("background asset failed to load; using themed fallback", { asset = "background", detail = tostring(message) })
+					end
+				end)
+			end
 		else
 			setProp(self.backgroundImage, "Image", "")
 			setProp(self.backgroundImage, "ImageTransparency", 1)
 			setProp(self.backgroundImage, "BackgroundColor3", themeColor(context, "Background", rgb(0.04, 0.03, 0.06)))
 			setProp(self.backgroundImage, "BackgroundTransparency", 0)
+			setAssetStatus(context, "background", useBackground and "unconfigured" or "disabled")
 		end
+	elseif useBackground and type(backgroundId) == "string" and backgroundId ~= "" then
+		setAssetStatus(context, "background", "fallback", "ImageLabel could not be created")
+	else
+		setAssetStatus(context, "background", useBackground and "unconfigured" or "disabled")
 	end
 
 	local overlay = tonumber(configGet(context, "assets.backgroundOverlay", 0.55)) or 0.55
@@ -22708,6 +23171,7 @@ function Luhub.buildUI(context)
 		error("UI startup requires context.ui to be initialized by Bootstrap")
 	end
 	local ui = context.ui
+	ui.assetStatus = ui.assetStatus or {}
 	if ui.window ~= nil then
 		if ui.ready == true and ui.status == "ready" then
 			return ui
@@ -22764,6 +23228,18 @@ function Luhub.buildUI(context)
 
 	local components = Components.new(context)
 	ui.components = components
+	ui.toggle = function(parent, opts)
+		return components:Toggle(parent, opts)
+	end
+	ui.slider = function(parent, opts)
+		return components:Slider(parent, opts)
+	end
+	ui.dropdown = function(parent, opts)
+		return components:Dropdown(parent, opts)
+	end
+	ui.searchBar = function(parent, opts)
+		return components:SearchBar(parent, opts)
+	end
 
 	local animation = AnimationManager.new(context)
 	ui.animation = animation
@@ -22983,6 +23459,9 @@ function Luhub.start(options)
 	})
 
 	local context, ok, errors = bootstrap:Start()
+	if context and context.ui and context.ui.loading and type(context.ui.loading.Hide) == "function" then
+		context.ui.loading:Hide()
+	end
 
 	return {
 		context = context,
@@ -25229,7 +25708,7 @@ local function extract(data)
 	if type(source) == "table" then
 		local list = nil
 		if type(DataUtils) == "table" and type(DataUtils.All) == "function" then
-			local ok, result = pcall(DataUtils.All, DataUtils, source)
+			local ok, result = pcall(DataUtils.All, source)
 			if ok and type(result) == "table" then
 				list = result
 			end
@@ -26118,7 +26597,7 @@ local function extract(data)
 	if type(source) == "table" then
 		local list = nil
 		if type(DataUtils) == "table" and type(DataUtils.All) == "function" then
-			local ok, result = pcall(DataUtils.All, DataUtils, source)
+			local ok, result = pcall(DataUtils.All, source)
 			if ok and type(result) == "table" then
 				list = result
 			end
@@ -27498,7 +27977,7 @@ local function recordsFrom(data)
 		return {}
 	end
 	if type(DataUtils) == "table" and type(DataUtils.All) == "function" then
-		local ok, list = pcall(DataUtils.All, DataUtils, source)
+		local ok, list = pcall(DataUtils.All, source)
 		if ok and type(list) == "table" then
 			return list
 		end
@@ -27880,7 +28359,7 @@ local function recordsFrom(data)
 		return {}
 	end
 	if type(DataUtils) == "table" and type(DataUtils.All) == "function" then
-		local ok, list = pcall(DataUtils.All, DataUtils, source)
+		local ok, list = pcall(DataUtils.All, source)
 		if ok and type(list) == "table" then
 			return list
 		end

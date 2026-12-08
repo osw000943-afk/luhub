@@ -1,6 +1,11 @@
 local Data = script.Parent.Parent.Data
 local QuestData = require(Data.QuestData)
 local SeaData = require(Data.SeaData)
+local FruitData = require(Data.FruitData)
+local WeaponData = require(Data.WeaponData)
+local SkillData = require(Data.SkillData)
+local EnemyData = require(Data.EnemyData)
+local NPCData = require(Data.NPCData)
 local DataUtils = require(Data.DataUtils)
 
 local passed, failed = 0, 0
@@ -15,6 +20,12 @@ end
 
 local entries = DataUtils.All(QuestData.entries)
 check(#entries > 0, "quest entries present")
+check(#DataUtils.All(SeaData.entries) > 0, "map-shaped sea entries convert to an array")
+check(#DataUtils.All(FruitData.entries) > 0, "map-shaped fruit entries convert to an array")
+check(#DataUtils.All(WeaponData.entries) > 0, "map-shaped weapon entries convert to an array")
+check(#DataUtils.All(SkillData.entries) > 0, "map-shaped skill entries convert to an array")
+check(#DataUtils.All(EnemyData.entries) > 0, "map-shaped enemy entries convert to an array")
+check(#DataUtils.All(NPCData.entries) > 0, "map-shaped NPC entries convert to an array")
 local index = DataUtils.Index(QuestData.entries, "id")
 check(type(index.jungle_bandit_hunt) == "table", "index by id")
 check(type(DataUtils.Find(QuestData.entries, function(record)

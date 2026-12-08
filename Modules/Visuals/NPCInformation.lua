@@ -153,7 +153,7 @@ local function recordsFrom(data)
 		return {}
 	end
 	if type(DataUtils) == "table" and type(DataUtils.All) == "function" then
-		local ok, list = pcall(DataUtils.All, DataUtils, source)
+		local ok, list = pcall(DataUtils.All, source)
 		if ok and type(list) == "table" then
 			return list
 		end
