@@ -1,5 +1,21 @@
 # Changelog
 
+## [6.0.1] — Startup and Lifecycle Recovery
+
+### Fixed
+- Forwarded the shared Bootstrap context into the UI initializer; previously it was supplied only as error metadata, leaving `Main.uiInit` without its context.
+- Preserved one authoritative `context.ui` table and made Window prepare and register all tab content frames before feature initialization.
+- Reused Window's Sidebar in Navigation instead of creating a second nested Sidebar.
+- Prevented Enable after failed initialization and retained module failure stage, operation, dependency, traceback, and recovery details.
+- Made startup ordering deterministic, added required UI-context validation, and added a registered/initialized/enabled/failed/error summary.
+- Made static feature modules restartable after shutdown and centralized UI/module cleanup.
+- Reported module, UI, and configuration cleanup failures from Shutdown instead of returning success-shaped results.
+- Replaced filesystem-driven tests with Roblox module requires and dependency-injected fakes; added full Studio startup/restart regression coverage.
+
+### Validation
+- Run `Tests/StudioUIDemo.client.lua` in Roblox Studio Play mode for engine-backed coverage of all 16 modules, startup repetition, UI navigation, and cleanup.
+- Build the standalone distribution with `lua5.4 Build/build.lua . dist/Luhub-Standalone.lua dist/BUILD_REPORT.md`; compiler and Studio results are recorded in `BUILD_STATUS.md`.
+
 ## [6.0.0] — Premium Modular Overhaul
 
 ### Added

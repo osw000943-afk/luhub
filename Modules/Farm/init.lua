@@ -663,9 +663,11 @@ local function connectSignals()
 end
 
 function Farm.Init(context)
-	if initialized or destroyed then
+	if initialized then
 		return true
 	end
+	destroyed = false
+	enabled = false
 	contextRef = context
 	local events = type(context) == "table" and context.events or nil
 	if type(events) == "table" and type(events.ForModule) == "function" then
@@ -744,6 +746,7 @@ function Farm.Destroy()
 	bus = nil
 	enabled = false
 	destroyed = true
+	initialized = false
 	return true
 end
 

@@ -4,7 +4,7 @@ Defaults.CONFIG_VERSION = 6
 
 Defaults.Values = {
 	version = 6,
-	app = { name = "Luhub", build = "Blox Fruits", version = "6.0.0" },
+	app = { name = "Luhub", build = "Blox Fruits", version = "6.0.1" },
 	assets = {
 		menu = "",
 		background = "",

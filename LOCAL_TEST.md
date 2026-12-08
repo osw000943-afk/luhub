@@ -1,6 +1,6 @@
-# Luhub v6.0 — Local Testing Guide
+# Luhub v6.0.1 — Local Testing Guide
 
-This document describes how to test Luhub v6.0 locally in Roblox Studio
+This document describes how to test Luhub v6.0.1 locally in Roblox Studio
 before deploying to a production experience.
 
 ## Prerequisites
@@ -12,12 +12,12 @@ before deploying to a production experience.
 
 ## Test 1 — Menu Display (Priority 1)
 
-For an engine-backed startup smoke test, temporarily disable the `StandaloneMain`
-LocalScript and copy `Tests/StudioUIDemo.client.lua` into a `Tests` folder under
-the `Luhub` folder in `StarterPlayerScripts`. Press **Play**. The script starts
-the shared UI without enabling feature modules and asserts that the ScreenGui is
-parented to `PlayerGui`, enabled, and on the Dashboard tab. Keep only one entry
-script enabled to avoid creating duplicate windows.
+For the full recovery regression test, temporarily disable the `StandaloneMain`
+LocalScript and copy the `Tests` folder into the `Luhub` folder in
+`StarterPlayerScripts`. Run `Tests/StudioUIDemo.client.lua` as a LocalScript in
+Play mode. It runs the module, UI, config, data, and cleanup tests, then starts
+all 16 features twice to check startup, tab navigation, lifecycle cleanup, and
+repeated startup. Keep only one application entry script enabled.
 
 ### Steps
 1. Open your place in Roblox Studio
@@ -27,7 +27,7 @@ script enabled to avoid creating duplicate windows.
    - [ ] Window has rounded corners (CornerRadius = 16)
    - [ ] Background image is visible (or solid color fallback if no asset ID configured)
    - [ ] Dark overlay is applied over the background (text readable)
-   - [ ] Header shows "Luhub" title and "v6.0.0" version
+   - [ ] Header shows "Luhub" title and "v6.0.1" version
    - [ ] Luhub logo (menu image) or "LUHUB" text appears in header
    - [ ] Minimize (-) and Close (x) buttons are visible in header
    - [ ] Sidebar shows all 16 navigation tabs with icons
@@ -143,14 +143,16 @@ Menu opens without errors. No console errors related to Luhub startup.
 - [ ] No memory leaks reported
 - [ ] Module Destroy() called properly
 
-## Running the Test Suite (Standalone Lua)
+## Running the Test Suite
 
-If you have a standalone Luau interpreter:
+Run the Studio regression script above from a `LocalScript`. Test modules use
+Roblox `require` paths and injected fakes for lifecycle/navigation tests; they
+do not use filesystem reads or process-exit APIs.
 
-```bash
-# Syntax check all files
-luau *.lua UI/*.lua Core/*.lua Modules/*/init.lua Data/*.lua Tests/*.lua
-```
+Generate and statically validate the standalone distribution from the repository
+root with `lua5.4 Build/build.lua . dist/Luhub-Standalone.lua dist/BUILD_REPORT.md`.
+The builder runs `luau-compile` when installed. Live Roblox services, GUI behavior,
+and mobile input still require Studio Play mode.
 
 For Roblox Studio-specific testing, use the **Play** mode and observe the
 Output window for any Luhub-related errors.

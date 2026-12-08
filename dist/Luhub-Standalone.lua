@@ -806,7 +806,7 @@ Defaults.CONFIG_VERSION = 6
 
 Defaults.Values = {
 	version = 6,
-	app = { name = "Luhub", build = "Blox Fruits", version = "6.0.0" },
+	app = { name = "Luhub", build = "Blox Fruits", version = "6.0.1" },
 	assets = {
 		menu = "",
 		background = "",
@@ -1274,6 +1274,7 @@ Logger.Level = {
 	INFO = 2,
 	WARN = 3,
 	ERROR = 4,
+	CRITICAL = 5,
 }
 
 local LEVEL_NAMES = {
@@ -1281,6 +1282,7 @@ local LEVEL_NAMES = {
 	[2] = "INFO",
 	[3] = "WARN",
 	[4] = "ERROR",
+	[5] = "CRITICAL",
 }
 
 local subscribers = {}
@@ -1335,14 +1337,14 @@ function Logger.new(name, options)
 	self.level = options.level or Logger.Level.INFO
 	self.maxHistory = options.maxHistory or 500
 	self.history = {}
-	self.counts = { DEBUG = 0, INFO = 0, WARN = 0, ERROR = 0 }
+	self.counts = { DEBUG = 0, INFO = 0, WARN = 0, ERROR = 0, CRITICAL = 0 }
 	self.silent = options.silent == true
 
 	function self:SetLevel(level)
 		if type(level) == "string" then
 			level = Logger.Level[string.upper(level)]
 		end
-		if type(level) == "number" and level >= 1 and level <= 4 then
+		if type(level) == "number" and level >= 1 and level <= 5 then
 			self.level = level
 			return true
 		end
@@ -1405,6 +1407,10 @@ function Logger.new(name, options)
 		return self:Log(Logger.Level.ERROR, message, data)
 	end
 
+	function self:Critical(message, data)
+		return self:Log(Logger.Level.CRITICAL, message, data)
+	end
+
 	function self:GetHistory()
 		return table.move(self.history, 1, #self.history, 1, {})
 	end
@@ -1445,7 +1451,7 @@ function Logger.new(name, options)
 
 	function self:Clear()
 		table.clear(self.history)
-		self.counts = { DEBUG = 0, INFO = 0, WARN = 0, ERROR = 0 }
+		self.counts = { DEBUG = 0, INFO = 0, WARN = 0, ERROR = 0, CRITICAL = 0 }
 	end
 
 	function self:Destroy()
@@ -1492,6 +1498,28 @@ function ModuleManager.new(options)
 		end
 	end
 
+	local function traceback(err)
+		local ok, result = pcall(debug.traceback, tostring(err), 3)
+		return ok and result or tostring(err)
+	end
+
+	local function fail(record, stage, operation, message, dependency, err)
+		local trace = err ~= nil and traceback(err) or traceback(message)
+		record.status = "error"
+		record.error = tostring(message)
+		record.failure = {
+			stage = stage,
+			operation = operation,
+			dependency = dependency,
+			message = record.error,
+			traceback = trace,
+			recovery = "module retained in error state",
+		}
+		log("Error", string.format("module %s %s failed at %s: %s", record.name, stage, operation, record.error), record.failure)
+		broadcast("ModuleError", record.name, record.error, record.failure)
+		return false, record.error
+	end
+
 	function self:Register(name, module, settings)
 		if type(name) ~= "string" or name == "" then
 			return false, "module name is required"
@@ -1514,8 +1542,14 @@ function ModuleManager.new(options)
 			dependencies = settings.dependencies or {},
 			priority = settings.priority or 100,
 			group = settings.group,
+			tabId = settings.tabId,
+			requiresUI = settings.requiresUI == true,
+			required = settings.required ~= false,
 			status = "registered",
 			error = nil,
+			failure = nil,
+			destroyed = false,
+			initialised = false,
 			enabledAt = nil,
 			initAt = nil,
 		}
@@ -1543,45 +1577,91 @@ function ModuleManager.new(options)
 		if not record then
 			return false, "module not registered: " .. tostring(name)
 		end
-		if record.status == "initialised" or record.status == "enabled" or record.status == "destroyed" then
-			return false, "module already initialised: " .. name
+		if record.status == "initialised" or record.status == "enabled" then
+			return true
+		end
+		if record.status == "destroyed" then
+			return false, "module was destroyed: " .. name
+		end
+		if record.status == "error" then
+			return false, record.error
 		end
 		if self.initialising[name] then
-			return false, "circular initialisation: " .. name
+			return fail(record, "Init", "dependency resolution", "circular initialisation", name)
+		end
+		local initContext = context or self.context
+		if type(initContext) ~= "table" then
+			return fail(record, "Init", "context validation", "module context must be a table")
+		end
+		if record.requiresUI then
+			local ui = initContext.ui
+			local status = type(ui) == "table" and ui.status or "missing"
+			local window = type(ui) == "table" and ui.window or nil
+			if type(ui) ~= "table" or ui.ready ~= true or type(window) ~= "table" then
+				return fail(
+					record,
+					"Init",
+					"UI context validation",
+					string.format("UI context unavailable (ui.status=%s, ui.ready=%s, window=%s)", tostring(status), tostring(type(ui) == "table" and ui.ready == true), tostring(window ~= nil))
+				)
+			end
+			if type(window.GetContentFrame) ~= "function" or type(window.GetContentFrames) ~= "function" then
+				return fail(record, "Init", "UI context validation", "UI window is missing content-frame APIs")
+			end
+			if window.context ~= initContext then
+				return fail(record, "Init", "UI context validation", "Window was constructed with a different context instance")
+			end
+			if ui.contentFrames ~= window:GetContentFrames() then
+				return fail(record, "Init", "UI context validation", "context.ui.contentFrames is not the Window-owned frame registry")
+			end
+			local readyOk, windowReady = false, nil
+			if type(window.IsReady) == "function" then
+				readyOk, windowReady = pcall(window.IsReady, window)
+			end
+			if not readyOk or windowReady ~= true then
+				return fail(record, "Init", "UI context validation", "UI window is not mounted with prepared content frames")
+			end
+			local frames = window:GetContentFrames()
+			if record.tabId ~= nil and (type(frames) ~= "table" or frames[record.tabId] == nil) then
+				return fail(record, "Init", "UI context validation", "required content frame is missing for tab " .. tostring(record.tabId))
+			end
+		end
+		self.initialising[name] = true
+		record.status = "initialising"
+		local function abort(stage, operation, message, dependency)
+			self.initialising[name] = nil
+			return fail(record, stage, operation, message, dependency)
 		end
 		for _, dependency in ipairs(record.dependencies) do
 			local dependencyRecord = self.modules[dependency]
 			if not dependencyRecord then
-				return false, string.format("module %s depends on unregistered %s", name, dependency)
+				return abort("Init", "dependency resolution", "dependency is not registered: " .. tostring(dependency), dependency)
 			end
-			if dependencyRecord.status == "registered" then
-				local ok, err = self:Init(dependency, context)
+			if self.initialising[dependency] then
+				return abort("Init", "dependency resolution", "circular dependency", dependency)
+			elseif dependencyRecord.status == "registered" then
+				local ok, err = self:Init(dependency, initContext)
 				if not ok then
-					return false, string.format("module %s dependency %s failed: %s", name, dependency, tostring(err))
+					return abort("Init", "dependency initialization", tostring(err), dependency)
 				end
 			elseif dependencyRecord.status == "error" then
-				return false, string.format("module %s dependency %s is in error state", name, dependency)
+				return abort("Init", "dependency validation", "dependency is in error state: " .. tostring(dependencyRecord.error), dependency)
+			elseif dependencyRecord.status == "destroyed" then
+				return abort("Init", "dependency validation", "dependency was destroyed", dependency)
 			end
 		end
-		self.initialising[name] = true
-		local ok, result, detail = pcall(record.instance.Init, record.instance, context or self.context)
+		local ok, result, detail = pcall(record.instance.Init, record.instance, initContext)
 		self.initialising[name] = nil
 		if not ok then
-			record.status = "error"
-			record.error = tostring(result)
-			log("Error", string.format("module %s Init failed: %s", name, record.error))
-			broadcast("ModuleError", name, record.error)
-			return false, record.error
+			return fail(record, "Init", "module.Init(context)", result, nil, result)
 		end
 		if result == false then
-			record.status = "error"
-			record.error = tostring(detail or "Init returned false")
-			log("Error", string.format("module %s Init rejected: %s", name, record.error))
-			broadcast("ModuleError", name, record.error)
-			return false, record.error
+			return fail(record, "Init", "module.Init(context)", detail or "Init returned false")
 		end
 		record.status = "initialised"
+		record.initialised = true
 		record.error = nil
+		record.failure = nil
 		record.initAt = os.time()
 		log("Info", "initialised module " .. name)
 		broadcast("ModuleInitialised", name)
@@ -1591,7 +1671,12 @@ function ModuleManager.new(options)
 	function self:InitAll(context)
 		local list = table.move(self.order, 1, #self.order, 1, {})
 		table.sort(list, function(a, b)
-			return self.modules[a].priority < self.modules[b].priority
+			local priorityA = self.modules[a].priority
+			local priorityB = self.modules[b].priority
+			if priorityA == priorityB then
+				return a < b
+			end
+			return priorityA < priorityB
 		end)
 		local failures = {}
 		for _, name in ipairs(list) do
@@ -1610,28 +1695,36 @@ function ModuleManager.new(options)
 		if not record then
 			return false, "module not registered: " .. tostring(name)
 		end
-		if record.status == "destroyed" then
+		if record.status == "destroyed" or record.destroyed then
 			return false, "module was destroyed: " .. name
 		end
 		if record.status == "enabled" then
 			return true
 		end
+		if record.status == "error" then
+			return false, record.error
+		end
 		if record.status == "registered" then
-			local ok, err = self:Init(name)
+			local ok, err = self:Init(name, self.context)
 			if not ok then
 				return false, err
 			end
 		end
+		if record.status ~= "initialised" then
+			return false, string.format("module %s cannot Enable from state %s", name, tostring(record.status))
+		end
 		local ok, result, detail = pcall(record.instance.Enable, record.instance)
 		if not ok or result == false then
-			record.status = "error"
-			record.error = not ok and tostring(result) or tostring(detail or "Enable returned false")
-			log("Error", string.format("module %s Enable failed: %s", name, record.error))
-			broadcast("ModuleError", name, record.error)
-			return false, record.error
+			local err = not ok and result or (detail or "Enable returned false")
+			local failed, failure = fail(record, "Enable", "module.Enable()", err, nil, not ok and result or nil)
+			local cleanupOk, cleanupResult, cleanupDetail = pcall(record.instance.Disable, record.instance)
+			record.failure.recovery = cleanupOk and cleanupResult ~= false and "Disable cleanup succeeded" or ("Disable cleanup failed: " .. tostring(not cleanupOk and cleanupResult or cleanupDetail))
+			log("Warn", string.format("module %s Enable recovery: %s", name, record.failure.recovery), record.failure)
+			return failed, failure
 		end
 		record.status = "enabled"
 		record.error = nil
+		record.failure = nil
 		record.enabledAt = os.time()
 		broadcast("ModuleEnabled", name)
 		return true
@@ -1645,45 +1738,80 @@ function ModuleManager.new(options)
 		if record.status ~= "enabled" then
 			return true
 		end
-		local ok, err = pcall(record.instance.Disable, record.instance)
+		local ok, result, detail = pcall(record.instance.Disable, record.instance)
 		if not ok then
-			record.status = "error"
-			record.error = tostring(err)
-			log("Error", string.format("module %s Disable failed: %s", name, record.error))
-			return false, record.error
+			return fail(record, "Disable", "module.Disable()", result, nil, result)
+		elseif result == false then
+			return fail(record, "Disable", "module.Disable()", detail or "Disable returned false")
 		end
 		record.status = "initialised"
 		record.error = nil
+		record.failure = nil
 		if self.events and type(self.events.ModuleDisabled) == "table" then
 			pcall(self.events.ModuleDisabled.Fire, self.events.ModuleDisabled, name)
 		end
 		return true
 	end
 
-	function self:Destroy(name)
+	local function destroyModule(name)
 		local record = self.modules[name]
 		if not record then
 			return false, "module not registered: " .. tostring(name)
 		end
-		if record.status == "destroyed" then
+		if record.status == "destroyed" or record.destroyed then
 			return true
 		end
-		local ok, err = pcall(record.instance.Destroy, record.instance)
+		local priorError = record.status == "error" and record.error or nil
+		if record.status == "enabled" then
+			local disabled, disableError = self:Disable(name)
+			if not disabled then
+				priorError = disableError
+			end
+		end
+		if priorError == nil and record.status == "error" then
+			priorError = record.error
+		end
+		local ok, result, detail = pcall(record.instance.Destroy, record.instance)
 		if self.cleanup then
-			pcall(function()
-				self.cleanup:CleanupModule(name)
-			end)
+			if type(self.cleanup.CleanupModule) == "function" then
+				local cleanupOk, cleanupErr = pcall(self.cleanup.CleanupModule, self.cleanup, name)
+				if not cleanupOk then
+					log("Warn", string.format("module %s cleanup failed at CleanupModule: %s", name, tostring(cleanupErr)), { module = name, stage = "Destroy", operation = "CleanupModule" })
+				end
+			end
 		end
 		if self.events and type(self.events.ModuleDestroyed) == "table" then
 			pcall(self.events.ModuleDestroyed.Fire, self.events.ModuleDestroyed, name)
 		end
-		record.status = "destroyed"
-		if not ok then
-			record.error = tostring(err)
-			log("Warn", string.format("module %s Destroy failed: %s", name, record.error))
-			return false, record.error
+		record.destroyed = ok and result ~= false
+		if not ok or result == false then
+			local err = not ok and result or (detail or "Destroy returned false")
+			record.destroyed = false
+			if priorError ~= nil then
+				record.status = "error"
+				record.error = priorError
+				record.failure.cleanupFailure = {
+					stage = "Destroy",
+					operation = "module.Destroy()",
+					message = tostring(err),
+					traceback = traceback(err),
+					recovery = "cleanup remains incomplete",
+				}
+				record.failure.recovery = "original failure retained; Destroy cleanup failed"
+				log("Error", string.format("module %s Destroy cleanup failed after %s failure: %s", name, record.failure.stage, tostring(err)), record.failure)
+				return false, tostring(err)
+			end
+			return fail(record, "Destroy", "module.Destroy()", err, nil, not ok and result or nil)
 		end
+		if priorError ~= nil then
+			record.status = "error"
+			record.error = priorError
+			record.failure.recovery = "Destroy cleanup succeeded; original failure retained"
+			return true
+		end
+		record.status = "destroyed"
 		record.error = nil
+		record.failure = nil
 		return true
 	end
 
@@ -1691,8 +1819,8 @@ function ModuleManager.new(options)
 		local results = {}
 		for index = #self.order, 1, -1 do
 			local name = self.order[index]
-			if self.modules[name].status ~= "destroyed" then
-				local ok, err = self:Destroy(name)
+			if not self.modules[name].destroyed and self.modules[name].status ~= "destroyed" then
+				local ok, err = destroyModule(name)
 				if not ok then
 					results[name] = err
 				end
@@ -1720,9 +1848,10 @@ function ModuleManager.new(options)
 			name = name,
 			status = record.status,
 			enabled = record.status == "enabled",
-			initialised = record.status ~= "registered" and record.status ~= "error",
-			destroyed = record.status == "destroyed",
+			initialised = record.initialised,
+			destroyed = record.destroyed or record.status == "destroyed",
 			error = record.error,
+			failure = record.failure,
 			dependencies = table.move(record.dependencies, 1, #record.dependencies, 1, {}),
 			priority = record.priority,
 			group = record.group,
@@ -1743,18 +1872,34 @@ function ModuleManager.new(options)
 	function self:Count()
 		local counts = { registered = 0, initialised = 0, enabled = 0, error = 0, destroyed = 0 }
 		for _, record in pairs(self.modules) do
-			if counts[record.status] then
-				counts[record.status] += 1
+			if record.status == "registered" then
+				counts.registered += 1
+			elseif record.status == "initialised" then
+				counts.initialised += 1
+			elseif record.status == "enabled" then
+				counts.initialised += 1
+				counts.enabled += 1
+			elseif record.status == "error" then
+				counts.error += 1
+			elseif record.status == "destroyed" then
+				counts.destroyed += 1
 			end
 		end
 		return counts
 	end
 
-	function self:Destroy()
-		self:DestroyAll()
+	function self:Destroy(name)
+		if name ~= nil then
+			return destroyModule(name)
+		end
+		local failures = self:DestroyAll()
+		if next(failures) ~= nil then
+			return false, failures
+		end
 		self.modules = {}
 		self.order = {}
 		self.logger = nil
+		return true
 	end
 
 	return self
@@ -2191,7 +2336,7 @@ __factories["Core/Bootstrap.lua"] = function()
 	local require = __bundleRequire
 local Bootstrap = {}
 
-Bootstrap.VERSION = "6.0.0"
+Bootstrap.VERSION = "6.0.1"
 
 local Logger = __bundleRequire("Core/Logger.lua")
 local Signal = __bundleRequire("Core/Signal.lua")
@@ -2254,11 +2399,13 @@ function Bootstrap.new(options)
 			"ContentProvider",
 			"TeleportService",
 		}) do
-			services[name] = getService(name)
+			local overrides = options.services
+			services[name] = type(overrides) == "table" and overrides[name] or getService(name)
 		end
-		services.workspace = game and game.Workspace or nil
-		services.LocalPlayer = nil
-		if services.Players then
+		local overrides = options.services
+		services.workspace = type(overrides) == "table" and overrides.workspace or (game and game.Workspace or nil)
+		services.LocalPlayer = type(overrides) == "table" and overrides.LocalPlayer or nil
+		if services.LocalPlayer == nil and services.Players then
 			local ok, player = pcall(function()
 				return services.Players.LocalPlayer
 			end)
@@ -2273,6 +2420,7 @@ function Bootstrap.new(options)
 		if self.started then
 			return self.context, false, "bootstrap already started"
 		end
+		self.startupErrors = {}
 		self.started = true
 		local signals = {}
 		for _, name in ipairs(SIGNAL_NAMES) do
@@ -2319,7 +2467,7 @@ function Bootstrap.new(options)
 			config = config,
 			notifications = notifications,
 			services = self:BuildServices(),
-			ui = {},
+			ui = { status = "not_ready", ready = false },
 			modules = {},
 			bootstrap = self,
 		}
@@ -2341,20 +2489,38 @@ function Bootstrap.new(options)
 		context.moduleManager = moduleManager
 
 		for _, spec in ipairs(options.modules or {}) do
-			local ok, err = moduleManager:Register(spec.name, spec.module, spec)
+			local ok, err = moduleManager:Register(spec.name, spec.module, spec.settings or spec)
 			if not ok then
 				table.insert(self.startupErrors, tostring(err))
-				logger:Error("module registration: " .. tostring(err))
+				logger:Error("module registration failed at Register: " .. tostring(err), { stage = "Register", operation = "ModuleManager:Register" })
+			else
+				context.modules[spec.name] = spec.module
 			end
 		end
 
 		if type(options.uiInit) == "function" then
-			local ok, err = errors:Capture(options.uiInit, "UI", context)
+			context.ui.status = "initializing"
+			local ok, err = errors:Capture(options.uiInit, "UI", context, context)
 			if not ok then
+				context.ui.ready = false
+				context.ui.status = "failed"
+				context.ui.error = tostring(err)
 				table.insert(self.startupErrors, tostring(err))
+				logger:Critical("UI initialization failed at uiInit(context): " .. tostring(err), {
+					module = "UI",
+					stage = "Init",
+					operation = "uiInit(context)",
+					recovery = "UI-dependent modules remain failed; Enable is skipped",
+				})
 				if config:Get("notifications.enabled") then
 					notifications:Error("UI startup failed", tostring(err))
 				end
+			elseif type(context.ui) ~= "table" or context.ui.ready ~= true then
+				context.ui = type(context.ui) == "table" and context.ui or {}
+				context.ui.status = "failed"
+				context.ui.error = "UI initializer returned without marking context ready"
+				table.insert(self.startupErrors, context.ui.error)
+				logger:Critical(context.ui.error, { module = "UI", stage = "validation", operation = "context.ui.ready" })
 			end
 		end
 
@@ -2367,7 +2533,7 @@ function Bootstrap.new(options)
 			end
 			if options.autoEnableModules ~= false then
 				for _, spec in ipairs(options.modules or {}) do
-					if moduleManager:Has(spec.name) then
+					if moduleManager:Has(spec.name) and moduleManager:GetStatus(spec.name).status == "initialised" then
 						local enabled, err = moduleManager:Enable(spec.name)
 						if not enabled and err then
 							table.insert(self.startupErrors, spec.name .. ": " .. tostring(err))
@@ -2377,12 +2543,38 @@ function Bootstrap.new(options)
 			end
 		end
 
-		logger:Info(string.format("Luhub %s started (%d modules, %d startup errors)", self.version, #(options.modules or {}), #self.startupErrors))
+		local counts = moduleManager:Count()
+		local total = #moduleManager:GetAll()
+		local initialised = counts.initialised
+		local failedNames = {}
+		for _, record in ipairs(moduleManager:GetAll()) do
+			if record.status == "error" then
+				table.insert(failedNames, record.name)
+			end
+		end
+		local summary = string.format(
+			"Luhub %s startup: registered=%d, initialized=%d/%d, enabled=%d/%d, failed=%d (%s), unresolved errors=%d",
+			self.version,
+			total,
+			initialised,
+			total,
+			counts.enabled,
+			total,
+			counts.error,
+			#failedNames > 0 and table.concat(failedNames, ", ") or "none",
+			#self.startupErrors
+		)
+		local success = #self.startupErrors == 0 and counts.error == 0
+		if success then
+			logger:Info(summary)
+		else
+			logger:Critical(summary, { failedModules = failedNames, unresolvedErrors = #self.startupErrors })
+		end
 		signals.StartupComplete:Fire(self.startupErrors)
 		if config:Get("notifications.enabled") and #self.startupErrors > 0 then
 			notifications:Warn("Startup warnings", #self.startupErrors .. " issue(s) recorded in Diagnostics")
 		end
-		return context, #self.startupErrors == 0, self.startupErrors
+		return context, success, self.startupErrors
 	end
 
 	function self:Shutdown()
@@ -2390,15 +2582,22 @@ function Bootstrap.new(options)
 			return true
 		end
 		local context = self.context
-		if context.modules then
-			for _, module in pairs(context.modules) do
-				pcall(function()
-					module:Destroy()
-				end)
+		local shutdownErrors = {}
+		if context.moduleManager then
+			local failures = context.moduleManager:DestroyAll()
+			for name, err in pairs(failures) do
+				local message = string.format("module %s Destroy failed during shutdown: %s", name, tostring(err))
+				table.insert(shutdownErrors, message)
+				context.logger:Error(message, { module = name, stage = "Destroy", operation = "module.Destroy()" })
 			end
 		end
-		if context.moduleManager then
-			context.moduleManager:DestroyAll()
+		if context.ui and type(context.ui.Destroy) == "function" then
+			local ok, err = pcall(context.ui.Destroy, context.ui)
+			if not ok then
+				local message = "UI Destroy failed during shutdown: " .. tostring(err)
+				table.insert(shutdownErrors, message)
+				context.logger:Error(message, { stage = "Destroy", operation = "ui.Destroy()" })
+			end
 		end
 		if context.signals then
 			context.signals.Shutdown:Fire()
@@ -2410,8 +2609,18 @@ function Bootstrap.new(options)
 			context.events:DisconnectAll()
 		end
 		if context.config then
-			context.config:Flush()
-			context.config:Destroy()
+			local ok, result, err = pcall(context.config.Flush, context.config)
+			if not ok or result == false then
+				local message = "config Flush failed during shutdown: " .. tostring(not ok and result or err)
+				table.insert(shutdownErrors, message)
+				context.logger:Error(message, { stage = "Destroy", operation = "config.Flush()" })
+			end
+			local destroyOk, destroyErr = pcall(context.config.Destroy, context.config)
+			if not destroyOk then
+				local message = "config Destroy failed during shutdown: " .. tostring(destroyErr)
+				table.insert(shutdownErrors, message)
+				context.logger:Error(message, { stage = "Destroy", operation = "config.Destroy()" })
+			end
 		end
 		if context.notifications then
 			context.notifications:Destroy()
@@ -2420,6 +2629,9 @@ function Bootstrap.new(options)
 			context.errors:Destroy()
 		end
 		self.started = false
+		if #shutdownErrors > 0 then
+			return false, shutdownErrors
+		end
 		return true
 	end
 
@@ -5977,9 +6189,11 @@ local function connectSignals()
 end
 
 function Dashboard.Init(context)
-	if initialized or destroyed then
+	if initialized then
 		return true
 	end
+	destroyed = false
+	enabled = false
 	contextRef = context
 	local events = type(context) == "table" and context.events or nil
 	if type(events) == "table" and type(events.ForModule) == "function" then
@@ -6046,6 +6260,7 @@ function Dashboard.Destroy()
 	bus = nil
 	enabled = false
 	destroyed = true
+	initialized = false
 	return true
 end
 
@@ -6149,7 +6364,7 @@ function DiagnosticsModule.new(context)
 			if ok and card ~= nil then
 				self.uiObjects.statusCard = card
 				pcall(card.SetTitle, card, "System Diagnostics")
-				pcall(card.SetBody, card, "Luhub v6.0.0 - diagnostic information panel")
+				pcall(card.SetBody, card, "Luhub v" .. tostring(context.version or "6.0.1") .. " - diagnostic information panel")
 				pcall(card.SetAccent, card, "Accent")
 			end
 		end
@@ -11191,9 +11406,11 @@ local function connectSignals()
 end
 
 function Farm.Init(context)
-	if initialized or destroyed then
+	if initialized then
 		return true
 	end
+	destroyed = false
+	enabled = false
 	contextRef = context
 	local events = type(context) == "table" and context.events or nil
 	if type(events) == "table" and type(events.ForModule) == "function" then
@@ -11272,6 +11489,7 @@ function Farm.Destroy()
 	bus = nil
 	enabled = false
 	destroyed = true
+	initialized = false
 	return true
 end
 
@@ -12090,7 +12308,7 @@ function Home.new(context)
 
 		if components ~= nil and type(components.Label) == "function" then
 			local ok, label = pcall(components.Label, self.contentFrame, {
-				text = "Luhub v6.0.0  |  Build: Blox Fruits  |  Status: Ready",
+				text = string.format("Luhub v%s  |  Build: Blox Fruits  |  Status: Ready", textOf(context.version or "6.0.1")),
 				position = udim2 and udim2(0, 8, 0, 186) or nil,
 				size = udim2 and udim2(1, -16, 0, 18) or nil,
 				textSize = 12,
@@ -14561,12 +14779,14 @@ local function applyConfig()
 end
 
 function PvP.Init(context)
-	if state.destroyed then
-		return false, "module destroyed"
-	end
 	if type(context) ~= "table" then
 		return false, "context must be a table"
 	end
+	if state.initialised and not state.destroyed then
+		return true
+	end
+	state.destroyed = false
+	state.enabled = false
 	state.context = context
 	buildUI()
 	state.configSubscription = track(call(context.config, "Subscribe", "pvp", applyConfig))
@@ -18262,12 +18482,14 @@ local function readSettings()
 end
 
 function Skills.Init(context)
-	if state.destroyed then
-		return false, "module destroyed"
-	end
 	if type(context) ~= "table" then
 		return false, "context must be a table"
 	end
+	if state.initialised and not state.destroyed then
+		return true
+	end
+	state.destroyed = false
+	state.enabled = false
 	state.context = context
 	state.weaponDatabase = WeaponDatabase.new(context)
 	state.skillDatabase = SkillDatabase.new(context)
@@ -18588,12 +18810,14 @@ local function track(connection)
 end
 
 function Visuals.Init(context)
-	if state.destroyed then
-		return false, "module destroyed"
-	end
 	if type(context) ~= "table" then
 		return false, "context must be a table"
 	end
+	if state.initialised and not state.destroyed then
+		return true
+	end
+	state.destroyed = false
+	state.enabled = false
 	state.context = context
 	state.root = call(context.ui and context.ui.window, "GetContentFrame", "visuals")
 	state.configSubscription = track(call(context.config, "Subscribe", "visuals", applyConfig))
@@ -20930,8 +21154,9 @@ local function setProp(instance, property, value)
 	end)
 end
 
-function Navigation.new(context, parent)
+function Navigation.new(context, parent, dependencies)
 	context = context or {}
+	dependencies = dependencies or {}
 	local self = {}
 	self.context = context
 	self.tabs = {}
@@ -20948,8 +21173,11 @@ function Navigation.new(context, parent)
 			sidebarParent = frame
 		end
 	end
-	self.sidebar = Sidebar.new(window, context)
-	if self.sidebar and sidebarParent ~= nil then
+	local windowSidebar = type(window) == "table" and type(window.GetSidebar) == "function" and window:GetSidebar() or nil
+	local createSidebar = dependencies.sidebarFactory
+	self.sidebar = windowSidebar or (type(createSidebar) == "function" and createSidebar(window, context) or Sidebar.new(window, context))
+	self.ownsSidebar = self.sidebar ~= windowSidebar
+	if self.ownsSidebar and self.sidebar and sidebarParent ~= nil then
 		if type(self.sidebar.SetEmbedded) == "function" then
 			pcall(self.sidebar.SetEmbedded, self.sidebar, true)
 		end
@@ -21083,7 +21311,7 @@ function Navigation.new(context, parent)
 	function self:Destroy()
 		self.destroyed = true
 		self.listeners = {}
-		if self.sidebar then
+		if self.ownsSidebar and self.sidebar then
 			self.sidebar:Destroy()
 		end
 		self.tabs = {}
@@ -21683,7 +21911,7 @@ function Header.new(window, context)
 
 	self.versionLabel = track(create("TextLabel"))
 	if self.versionLabel then
-		self.version = tostring(configGet(context, "app.version", context.version or "6.0.0"))
+		self.version = tostring(configGet(context, "app.version", context.version or "6.0.1"))
 		setProp(self.versionLabel, "Name", "Version")
 		setProp(self.versionLabel, "Text", "v" .. self.version)
 		setProp(self.versionLabel, "Size", udim2(0, 70, 0, 20))
@@ -21924,6 +22152,9 @@ function Window.new(context)
 	self.open = false
 	self.minimized = false
 	self.destroyed = false
+	self.mounted = false
+	self.contentFramesReady = false
+	self.selectedTab = nil
 	self.drag = { active = false, candidate = false, pointer = nil, position = nil }
 	self.width = 900
 	self.height = 560
@@ -22012,9 +22243,9 @@ function Window.new(context)
 		end
 		setProp(self.contentContainer, "Size", udim2(1, -sidebarWidth, 1, -headerHeight))
 		setProp(self.contentContainer, "Position", udim2(0, sidebarWidth, 0, headerHeight))
-		for _, entry in pairs(self.frames) do
-			setProp(entry.frame, "CanvasSize", udim2(0, 0, 1, 0))
-			setProp(entry.frame, "ScrollBarThickness", math.floor(6 * scale))
+		for _, frame in pairs(self.frames) do
+			setProp(frame, "CanvasSize", udim2(0, 0, 1, 0))
+			setProp(frame, "ScrollBarThickness", math.floor(6 * scale))
 		end
 	end
 
@@ -22040,12 +22271,22 @@ function Window.new(context)
 		if parent == nil then
 			return false, "PlayerGui parent is unavailable"
 		end
+		if self.mounted then
+			if getProp(self.screenGui, "Parent") == parent then
+				return true
+			end
+			return false, "ScreenGui is already mounted under a different parent"
+		end
 		local ok, err = pcall(function()
 			self.screenGui.Parent = parent
 		end)
 		if not ok then
 			return false, "could not mount ScreenGui: " .. tostring(err)
 		end
+		if getProp(self.screenGui, "Parent") ~= parent then
+			return false, "ScreenGui parent assignment did not take effect"
+		end
+		self.mounted = true
 		return true
 	end
 
@@ -22061,19 +22302,29 @@ function Window.new(context)
 		return self.sidebar and self.sidebar:GetFrame() or nil
 	end
 
+	function self:GetSidebar()
+		return self.sidebar
+	end
+
 	function self:GetContentFrame(tabId)
 		if self.destroyed then
 			return nil
 		end
-		local id = tostring(tabId)
-		for key, entry in pairs(self.frames) do
+		if type(tabId) ~= "string" or tabId == "" then
+			return nil
+		end
+		if self.contentContainer == nil then
+			return nil
+		end
+		local id = tabId
+		for key, frame in pairs(self.frames) do
 			if key ~= id then
-				setProp(entry.frame, "Visible", false)
+				setProp(frame, "Visible", false)
 			end
 		end
-		local entry = self.frames[id]
-		if not entry then
-			local frame = create("ScrollingFrame") or create("Frame")
+		local frame = self.frames[id]
+		if not frame then
+			frame = create("ScrollingFrame") or create("Frame")
 			if frame == nil then
 				return nil
 			end
@@ -22085,11 +22336,45 @@ function Window.new(context)
 			setProp(frame, "CanvasSize", udim2(0, 0, 1, 0))
 			setProp(frame, "ScrollBarThickness", 6)
 			setProp(frame, "Parent", self.contentContainer)
-			entry = { frame = frame }
-			self.frames[id] = entry
+			if getProp(frame, "Parent") ~= self.contentContainer then
+				pcall(frame.Destroy, frame)
+				return nil
+			end
+			self.frames[id] = frame
 		end
-		setProp(entry.frame, "Visible", true)
-		return entry.frame
+		setProp(frame, "Visible", true)
+		self.selectedTab = id
+		return frame
+	end
+
+	function self:GetContentFrames()
+		return self.frames
+	end
+
+	function self:PrepareContentFrames(tabIds)
+		if self.destroyed then
+			return false, "window has been destroyed"
+		end
+		if type(tabIds) ~= "table" or #tabIds == 0 then
+			return false, "tab ids are required to prepare content frames"
+		end
+		for _, tabId in ipairs(tabIds) do
+			local frame = self:GetContentFrame(tabId)
+			if frame == nil then
+				return false, string.format("could not create content frame for tab %s", tostring(tabId))
+			end
+		end
+		self.contentFramesReady = true
+		return true
+	end
+
+	function self:IsReady()
+		return not self.destroyed
+			and self.mounted
+			and self.contentFramesReady
+			and self.screenGui ~= nil
+			and self.mainFrame ~= nil
+			and self.contentContainer ~= nil
 	end
 
 	function self:SetTitle(value)
@@ -22176,7 +22461,9 @@ function Window.new(context)
 				self.screenGui:Destroy()
 			end)
 		end
-		self.frames = {}
+		table.clear(self.frames)
+		self.mounted = false
+		self.contentFramesReady = false
 		self.context = nil
 	end
 
@@ -22370,11 +22657,6 @@ __factories["Main.lua"] = function()
 	local script = __nodes["Main.lua"]
 	local require = __bundleRequire
 local Bootstrap = __bundleRequire("Core/Bootstrap.lua")
-local Defaults = __bundleRequire("Core/Defaults.lua")
-
--- Core (used by Main for service bootstrapping)
-local Logger = __bundleRequire("Core/Logger.lua")
-
 -- UI
 local ThemeManager = __bundleRequire("UI/ThemeManager.lua")
 local Components = __bundleRequire("UI/Components.lua")
@@ -22403,7 +22685,7 @@ local Server = __bundleRequire("Modules/Server/init.lua")
 local Settings = __bundleRequire("Modules/Settings/init.lua")
 local Diagnostics = __bundleRequire("Modules/Diagnostics/init.lua")
 
-local VERSION = "6.0.0"
+local VERSION = "6.0.1"
 
 local function getService(name)
 	local ok, service = pcall(function()
@@ -22419,8 +22701,63 @@ local Luhub = {}
 Luhub.VERSION = VERSION
 
 function Luhub.buildUI(context)
-	local ui = {}
-	context.ui = ui
+	if type(context) ~= "table" then
+		error("UI startup requires the shared application context")
+	end
+	if type(context.ui) ~= "table" then
+		error("UI startup requires context.ui to be initialized by Bootstrap")
+	end
+	local ui = context.ui
+	if ui.window ~= nil then
+		if ui.ready == true and ui.status == "ready" then
+			return ui
+		end
+		error("UI construction already started but did not reach ready state")
+	end
+	ui.status = "building"
+	ui.ready = false
+
+	local function destroy(name, value)
+		if type(value) == "table" and type(value.Destroy) == "function" then
+			local ok, err = pcall(value.Destroy, value)
+			return ok, err
+		end
+		return true
+	end
+
+	function ui:Destroy()
+		if self.status == "destroyed" then
+			return true
+		end
+		self.ready = false
+		local failures = {}
+		if self.themeSubscription and type(self.themeSubscription.Disconnect) == "function" then
+			local ok, err = pcall(self.themeSubscription.Disconnect, self.themeSubscription)
+			if not ok then table.insert(failures, "theme subscription: " .. tostring(err)) end
+		end
+		self.themeSubscription = nil
+		for _, resource in ipairs({
+			{ "navigation", self.navigation },
+			{ "toast", self.toast },
+			{ "modal", self.modal },
+			{ "loading", self.loading },
+			{ "animation", self.animation },
+			{ "mobile", self.mobile },
+			{ "window", self.window },
+			{ "components", self.components },
+			{ "theme", self.theme },
+		}) do
+			local ok, err = destroy(resource[1], resource[2])
+			if not ok then
+				table.insert(failures, resource[1] .. ": " .. tostring(err))
+			end
+		end
+		self.status = "destroyed"
+		if #failures > 0 then
+			error("UI cleanup failed: " .. table.concat(failures, "; "))
+		end
+		return true
+	end
 
 	local theme = ThemeManager.new(context)
 	ui.theme = theme
@@ -22436,6 +22773,7 @@ function Luhub.buildUI(context)
 
 	local window = Window.new(context)
 	ui.window = window
+	ui.contentFrames = window:GetContentFrames()
 
 	local sidebarFrame = type(window.GetSidebarFrame) == "function" and window:GetSidebarFrame() or nil
 	local navigation = Navigation.new(context, sidebarFrame)
@@ -22503,10 +22841,12 @@ local function asLifecycleModule(module, name, convention)
 	local instance
 	local adapter = {}
 	function adapter:Init(context)
-		instance = module.new(context)
-		if type(instance) ~= "table" then
-			instance = nil
-			return false, name .. " constructor did not return a module"
+		if instance == nil then
+			instance = module.new(context)
+			if type(instance) ~= "table" then
+				instance = nil
+				return false, name .. " constructor did not return a module"
+			end
 		end
 		for _, method in ipairs({ "Init", "Enable", "Disable", "Destroy", "GetStatus" }) do
 			if type(instance[method]) ~= "function" then
@@ -22514,7 +22854,7 @@ local function asLifecycleModule(module, name, convention)
 				return false, name .. " instance is missing " .. method .. "()"
 			end
 		end
-		return instance:Init()
+		return instance:Init(context)
 	end
 	function adapter:Enable(...)
 		if not instance then return false, name .. " is not initialized" end
@@ -22541,15 +22881,18 @@ function Luhub.start(options)
 	options = options or {}
 
 	local services = {}
-	for _, name in ipairs({
+	local serviceNames = {
 		"HttpService", "RunService", "UserInputService", "TweenService",
 		"Players", "Lighting", "GuiService", "ContentProvider", "TeleportService",
-	}) do
-		services[name] = getService(name)
+	}
+	for _, name in ipairs(serviceNames) do
+		local injected = options.services
+		services[name] = type(injected) == "table" and injected[name] or getService(name)
 	end
-	services.workspace = game and game.Workspace or nil
-	services.LocalPlayer = nil
-	if services.Players then
+	local injected = options.services
+	services.workspace = type(injected) == "table" and injected.workspace or (game and game.Workspace or nil)
+	services.LocalPlayer = type(injected) == "table" and injected.LocalPlayer or nil
+	if services.LocalPlayer == nil and services.Players then
 		local ok, player = pcall(function()
 			return services.Players.LocalPlayer
 		end)
@@ -22558,11 +22901,6 @@ function Luhub.start(options)
 		end
 	end
 
-	local logger = Logger.new("Luhub", {
-		level = options.logLevel or Logger.Level.INFO,
-		silent = options.silent == true,
-	})
-
 	local moduleSpecs = options.modules or MODULE_SPECS
 
 	local specsForBootstrap = {}
@@ -22570,6 +22908,9 @@ function Luhub.start(options)
 		local settings = {}
 		if spec.dependencies then settings.dependencies = spec.dependencies end
 		if spec.priority then settings.priority = spec.priority end
+		settings.tabId = spec.tabId
+		settings.requiresUI = spec.requiresUI ~= false
+		settings.required = spec.required ~= false
 		table.insert(specsForBootstrap, {
 			name = spec.name,
 			module = asLifecycleModule(spec.module, spec.name, spec.convention),
@@ -22607,10 +22948,22 @@ function Luhub.start(options)
 		if type(navigation) ~= "table" or type(navigation.Select) ~= "function" then
 			error("UI startup failed: Navigation could not be created")
 		end
+		local framesReady, frameError = window:PrepareContentFrames(Navigation.TabIds)
+		if not framesReady then
+			error("UI startup failed while preparing content frames: " .. tostring(frameError))
+		end
+		if context.ui.contentFrames ~= window:GetContentFrames() then
+			error("UI startup failed: content frame registry is not owned by Window")
+		end
 		local selected = navigation:Select("dashboard")
 		if not selected then
 			error("UI startup failed: dashboard navigation could not be selected")
 		end
+		if window:IsReady() ~= true then
+			error("UI startup failed: Window is not ready after mount and content-frame preparation")
+		end
+		context.ui.status = "ready"
+		context.ui.ready = true
 
 		if context.config and context.config.Get and context.config:Get("notifications.enabled") then
 			pcall(context.notifications.Info, context.notifications, "Luhub " .. VERSION, "Interface ready.")
@@ -22621,6 +22974,7 @@ function Luhub.start(options)
 		modules = specsForBootstrap,
 		uiInit = uiInit,
 		http = services.HttpService or options.http,
+		services = options.services,
 		storage = options.storage,
 		logLevel = options.logLevel,
 		silent = options.silent,
@@ -22636,7 +22990,7 @@ function Luhub.start(options)
 		moduleManager = context and context.moduleManager or nil,
 		bootstrap = bootstrap,
 		config = context and context.config or nil,
-		logger = logger,
+		logger = context and context.logger or nil,
 		notifications = context and context.notifications or nil,
 		version = VERSION,
 		startupErrors = errors,

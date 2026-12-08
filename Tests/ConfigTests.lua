@@ -1,62 +1,68 @@
--- Luhub v6 ConfigManager Tests
--- Tests: save, load, invalid JSON, missing values, version migration
+local ConfigManager = require(script.Parent.Parent.Core.ConfigManager)
+local Logger = require(script.Parent.Parent.Core.Logger)
+local HttpService = game:GetService("HttpService")
 
 local passed, failed = 0, 0
-local function check(cond, msg)
-    if cond then passed = passed + 1
-    else failed = failed + 1; print("FAIL: " .. tostring(msg)) end
+local function check(condition, message)
+	if condition then
+		passed += 1
+	else
+		failed += 1
+		warn("FAIL: " .. tostring(message))
+	end
 end
-
-local Logger = {}
-function Logger.new(name, opts) return { silent = true, Warn=function() end, Info=function() end, Error=function() end, Debug=function() end } end
-
-local ConfigManager = {}
-local function loadCM()
-    local src = nil
-    local f = io.open("/workspaces/luhub/Core/ConfigManager.lua", "r")
-    if f then src = f:read("*a"); f:close() end
-    local chunk, err = loadstring(src, "ConfigManager")
-    local env = setmetatable({}, {__index = _G})
-    env.table = table; env.string = string; env.type = type; env.pairs = pairs; env.ipairs = ipairs
-    env.tostring = tostring; env.tonumber = tonumber; env.pcall = pcall; env.os = os
-    env.table.move = table.move; env.table.clear = table.clear; env.table.find = table.find
-    env.task = { delay = function(_,fn) if fn then pcall(fn) end return {} end, cancel = function() end }
-    setfenv(chunk, env)
-    local ok, result = pcall(chunk)
-    return result
-end
-local cmMod = loadCM()
 
 local storage = { data = nil }
-function storage:Read() return self.data end
-function storage:Write(v) self.data = v; return true end
+function storage:Read()
+	return self.data
+end
+function storage:Write(value)
+	self.data = value
+	return true
+end
 
 local defaults = { version = 6, ui = { theme = "Purple Premium", scale = 1 }, settings = { logLevel = "INFO" } }
-local schema = { ["ui.theme"] = { type = "string" }, ["ui.scale"] = { type = "number", min = 0.6, max = 1.8 } }
+local schema = {
+	["ui.theme"] = { type = "string" },
+	["ui.scale"] = { type = "number", min = 0.6, max = 1.8 },
+}
+local function createConfig()
+	return ConfigManager.new({
+		logger = Logger.new("ConfigTests", { silent = true }),
+		http = HttpService,
+		storage = storage,
+		defaults = defaults,
+		schema = schema,
+		version = 6,
+	})
+end
 
-print("=== Config Tests ===")
-local cm = cmMod.new({ logger = Logger.new("t",{silent=true}), storage = storage, defaults = defaults, schema = schema, version = 6 })
-local ok = cm:Load()
-check(type(ok) == "boolean", "load returns boolean")
-check(cm:Get("ui.theme") == "Purple Premium", "default theme")
-cm:Set("ui.theme", "Midnight")
-check(cm:Get("ui.theme") == "Midnight", "set theme")
-cm:Flush()
-local cm2 = cmMod.new({ logger = Logger.new("t",{silent=true}), storage = storage, defaults = defaults, schema = schema, version = 6 })
-cm2:Load()
-check(cm2:Get("ui.theme") == "Midnight", "theme survives reload")
-storage.data = "{ not valid json }}"
-local cm3 = cmMod.new({ logger = Logger.new("t",{silent=true}), storage = storage, defaults = defaults, schema = schema, version = 6 })
-local ok3 = cm3:Load()
-check(not ok3, "invalid JSON detected")
+local config = createConfig()
+check(config:Load(), "load config")
+check(config:Get("ui.theme") == "Purple Premium", "default value")
+config:Set("ui.theme", "Midnight")
+check(config:Get("ui.theme") == "Midnight", "set value")
+check(config:Flush(), "persist config")
+
+local reloaded = createConfig()
+check(reloaded:Load(), "reload persisted config")
+check(reloaded:Get("ui.theme") == "Midnight", "persisted value")
+
+storage.data = "{ invalid json"
+local invalid = createConfig()
+check(not invalid:Load(), "report invalid JSON")
 storage.data = "{\"version\": 6, \"ui\": {}}"
-local cm4 = cmMod.new({ logger = Logger.new("t",{silent=true}), storage = storage, defaults = defaults, schema = schema, version = 6 })
-local ok4 = cm4:Load()
-check(cm4:Get("ui.theme") == "Purple Premium", "missing value from default")
-local payload = cm:Export()
+local missing = createConfig()
+check(missing:Load(), "load partial config")
+check(missing:Get("ui.theme") == "Purple Premium", "fill omitted values from defaults")
+
+local payload = config:Export()
 check(type(payload) == "string", "export JSON")
-local imported = cmMod.new({ logger = Logger.new("t",{silent=true}), storage = storage, defaults = defaults, schema = schema, version = 6 })
-local ok6 = imported:Import(payload, { save = false })
-check(ok6, "import valid")
-print("\nCONFIG TESTS passed=" .. passed .. " failed=" .. failed)
-os.exit(failed > 0 and 1 or 0)
+local imported = createConfig()
+check(imported:Import(payload, { save = false }), "import valid JSON")
+
+for _, instance in ipairs({ config, reloaded, invalid, missing, imported }) do
+	instance:Destroy()
+end
+print(string.format("CONFIG TESTS passed=%d failed=%d", passed, failed))
+assert(failed == 0, "Config tests failed")

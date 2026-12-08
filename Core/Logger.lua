@@ -5,6 +5,7 @@ Logger.Level = {
 	INFO = 2,
 	WARN = 3,
 	ERROR = 4,
+	CRITICAL = 5,
 }
 
 local LEVEL_NAMES = {
@@ -12,6 +13,7 @@ local LEVEL_NAMES = {
 	[2] = "INFO",
 	[3] = "WARN",
 	[4] = "ERROR",
+	[5] = "CRITICAL",
 }
 
 local subscribers = {}
@@ -66,14 +68,14 @@ function Logger.new(name, options)
 	self.level = options.level or Logger.Level.INFO
 	self.maxHistory = options.maxHistory or 500
 	self.history = {}
-	self.counts = { DEBUG = 0, INFO = 0, WARN = 0, ERROR = 0 }
+	self.counts = { DEBUG = 0, INFO = 0, WARN = 0, ERROR = 0, CRITICAL = 0 }
 	self.silent = options.silent == true
 
 	function self:SetLevel(level)
 		if type(level) == "string" then
 			level = Logger.Level[string.upper(level)]
 		end
-		if type(level) == "number" and level >= 1 and level <= 4 then
+		if type(level) == "number" and level >= 1 and level <= 5 then
 			self.level = level
 			return true
 		end
@@ -136,6 +138,10 @@ function Logger.new(name, options)
 		return self:Log(Logger.Level.ERROR, message, data)
 	end
 
+	function self:Critical(message, data)
+		return self:Log(Logger.Level.CRITICAL, message, data)
+	end
+
 	function self:GetHistory()
 		return table.move(self.history, 1, #self.history, 1, {})
 	end
@@ -176,7 +182,7 @@ function Logger.new(name, options)
 
 	function self:Clear()
 		table.clear(self.history)
-		self.counts = { DEBUG = 0, INFO = 0, WARN = 0, ERROR = 0 }
+		self.counts = { DEBUG = 0, INFO = 0, WARN = 0, ERROR = 0, CRITICAL = 0 }
 	end
 
 	function self:Destroy()

@@ -73,7 +73,7 @@ function DiagnosticsModule.new(context)
 			if ok and card ~= nil then
 				self.uiObjects.statusCard = card
 				pcall(card.SetTitle, card, "System Diagnostics")
-				pcall(card.SetBody, card, "Luhub v6.0.0 - diagnostic information panel")
+				pcall(card.SetBody, card, "Luhub v" .. tostring(context.version or "6.0.1") .. " - diagnostic information panel")
 				pcall(card.SetAccent, card, "Accent")
 			end
 		end

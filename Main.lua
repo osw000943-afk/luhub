@@ -1,9 +1,4 @@
 local Bootstrap = require(script.Parent.Core.Bootstrap)
-local Defaults = require(script.Parent.Core.Defaults)
-
--- Core (used by Main for service bootstrapping)
-local Logger = require(script.Parent.Core.Logger)
-
 -- UI
 local ThemeManager = require(script.Parent.UI.ThemeManager)
 local Components = require(script.Parent.UI.Components)
@@ -32,7 +27,7 @@ local Server = require(script.Parent.Modules.Server.init)
 local Settings = require(script.Parent.Modules.Settings.init)
 local Diagnostics = require(script.Parent.Modules.Diagnostics.init)
 
-local VERSION = "6.0.0"
+local VERSION = "6.0.1"
 
 local function getService(name)
 	local ok, service = pcall(function()
@@ -48,8 +43,63 @@ local Luhub = {}
 Luhub.VERSION = VERSION
 
 function Luhub.buildUI(context)
-	local ui = {}
-	context.ui = ui
+	if type(context) ~= "table" then
+		error("UI startup requires the shared application context")
+	end
+	if type(context.ui) ~= "table" then
+		error("UI startup requires context.ui to be initialized by Bootstrap")
+	end
+	local ui = context.ui
+	if ui.window ~= nil then
+		if ui.ready == true and ui.status == "ready" then
+			return ui
+		end
+		error("UI construction already started but did not reach ready state")
+	end
+	ui.status = "building"
+	ui.ready = false
+
+	local function destroy(name, value)
+		if type(value) == "table" and type(value.Destroy) == "function" then
+			local ok, err = pcall(value.Destroy, value)
+			return ok, err
+		end
+		return true
+	end
+
+	function ui:Destroy()
+		if self.status == "destroyed" then
+			return true
+		end
+		self.ready = false
+		local failures = {}
+		if self.themeSubscription and type(self.themeSubscription.Disconnect) == "function" then
+			local ok, err = pcall(self.themeSubscription.Disconnect, self.themeSubscription)
+			if not ok then table.insert(failures, "theme subscription: " .. tostring(err)) end
+		end
+		self.themeSubscription = nil
+		for _, resource in ipairs({
+			{ "navigation", self.navigation },
+			{ "toast", self.toast },
+			{ "modal", self.modal },
+			{ "loading", self.loading },
+			{ "animation", self.animation },
+			{ "mobile", self.mobile },
+			{ "window", self.window },
+			{ "components", self.components },
+			{ "theme", self.theme },
+		}) do
+			local ok, err = destroy(resource[1], resource[2])
+			if not ok then
+				table.insert(failures, resource[1] .. ": " .. tostring(err))
+			end
+		end
+		self.status = "destroyed"
+		if #failures > 0 then
+			error("UI cleanup failed: " .. table.concat(failures, "; "))
+		end
+		return true
+	end
 
 	local theme = ThemeManager.new(context)
 	ui.theme = theme
@@ -65,6 +115,7 @@ function Luhub.buildUI(context)
 
 	local window = Window.new(context)
 	ui.window = window
+	ui.contentFrames = window:GetContentFrames()
 
 	local sidebarFrame = type(window.GetSidebarFrame) == "function" and window:GetSidebarFrame() or nil
 	local navigation = Navigation.new(context, sidebarFrame)
@@ -132,10 +183,12 @@ local function asLifecycleModule(module, name, convention)
 	local instance
 	local adapter = {}
 	function adapter:Init(context)
-		instance = module.new(context)
-		if type(instance) ~= "table" then
-			instance = nil
-			return false, name .. " constructor did not return a module"
+		if instance == nil then
+			instance = module.new(context)
+			if type(instance) ~= "table" then
+				instance = nil
+				return false, name .. " constructor did not return a module"
+			end
 		end
 		for _, method in ipairs({ "Init", "Enable", "Disable", "Destroy", "GetStatus" }) do
 			if type(instance[method]) ~= "function" then
@@ -143,7 +196,7 @@ local function asLifecycleModule(module, name, convention)
 				return false, name .. " instance is missing " .. method .. "()"
 			end
 		end
-		return instance:Init()
+		return instance:Init(context)
 	end
 	function adapter:Enable(...)
 		if not instance then return false, name .. " is not initialized" end
@@ -170,15 +223,18 @@ function Luhub.start(options)
 	options = options or {}
 
 	local services = {}
-	for _, name in ipairs({
+	local serviceNames = {
 		"HttpService", "RunService", "UserInputService", "TweenService",
 		"Players", "Lighting", "GuiService", "ContentProvider", "TeleportService",
-	}) do
-		services[name] = getService(name)
+	}
+	for _, name in ipairs(serviceNames) do
+		local injected = options.services
+		services[name] = type(injected) == "table" and injected[name] or getService(name)
 	end
-	services.workspace = game and game.Workspace or nil
-	services.LocalPlayer = nil
-	if services.Players then
+	local injected = options.services
+	services.workspace = type(injected) == "table" and injected.workspace or (game and game.Workspace or nil)
+	services.LocalPlayer = type(injected) == "table" and injected.LocalPlayer or nil
+	if services.LocalPlayer == nil and services.Players then
 		local ok, player = pcall(function()
 			return services.Players.LocalPlayer
 		end)
@@ -187,11 +243,6 @@ function Luhub.start(options)
 		end
 	end
 
-	local logger = Logger.new("Luhub", {
-		level = options.logLevel or Logger.Level.INFO,
-		silent = options.silent == true,
-	})
-
 	local moduleSpecs = options.modules or MODULE_SPECS
 
 	local specsForBootstrap = {}
@@ -199,6 +250,9 @@ function Luhub.start(options)
 		local settings = {}
 		if spec.dependencies then settings.dependencies = spec.dependencies end
 		if spec.priority then settings.priority = spec.priority end
+		settings.tabId = spec.tabId
+		settings.requiresUI = spec.requiresUI ~= false
+		settings.required = spec.required ~= false
 		table.insert(specsForBootstrap, {
 			name = spec.name,
 			module = asLifecycleModule(spec.module, spec.name, spec.convention),
@@ -236,10 +290,22 @@ function Luhub.start(options)
 		if type(navigation) ~= "table" or type(navigation.Select) ~= "function" then
 			error("UI startup failed: Navigation could not be created")
 		end
+		local framesReady, frameError = window:PrepareContentFrames(Navigation.TabIds)
+		if not framesReady then
+			error("UI startup failed while preparing content frames: " .. tostring(frameError))
+		end
+		if context.ui.contentFrames ~= window:GetContentFrames() then
+			error("UI startup failed: content frame registry is not owned by Window")
+		end
 		local selected = navigation:Select("dashboard")
 		if not selected then
 			error("UI startup failed: dashboard navigation could not be selected")
 		end
+		if window:IsReady() ~= true then
+			error("UI startup failed: Window is not ready after mount and content-frame preparation")
+		end
+		context.ui.status = "ready"
+		context.ui.ready = true
 
 		if context.config and context.config.Get and context.config:Get("notifications.enabled") then
 			pcall(context.notifications.Info, context.notifications, "Luhub " .. VERSION, "Interface ready.")
@@ -250,6 +316,7 @@ function Luhub.start(options)
 		modules = specsForBootstrap,
 		uiInit = uiInit,
 		http = services.HttpService or options.http,
+		services = options.services,
 		storage = options.storage,
 		logLevel = options.logLevel,
 		silent = options.silent,
@@ -265,7 +332,7 @@ function Luhub.start(options)
 		moduleManager = context and context.moduleManager or nil,
 		bootstrap = bootstrap,
 		config = context and context.config or nil,
-		logger = logger,
+		logger = context and context.logger or nil,
 		notifications = context and context.notifications or nil,
 		version = VERSION,
 		startupErrors = errors,

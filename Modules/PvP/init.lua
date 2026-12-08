@@ -242,12 +242,14 @@ local function applyConfig()
 end
 
 function PvP.Init(context)
-	if state.destroyed then
-		return false, "module destroyed"
-	end
 	if type(context) ~= "table" then
 		return false, "context must be a table"
 	end
+	if state.initialised and not state.destroyed then
+		return true
+	end
+	state.destroyed = false
+	state.enabled = false
 	state.context = context
 	buildUI()
 	state.configSubscription = track(call(context.config, "Subscribe", "pvp", applyConfig))

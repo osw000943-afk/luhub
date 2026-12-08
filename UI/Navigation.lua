@@ -30,8 +30,9 @@ local function setProp(instance, property, value)
 	end)
 end
 
-function Navigation.new(context, parent)
+function Navigation.new(context, parent, dependencies)
 	context = context or {}
+	dependencies = dependencies or {}
 	local self = {}
 	self.context = context
 	self.tabs = {}
@@ -48,8 +49,11 @@ function Navigation.new(context, parent)
 			sidebarParent = frame
 		end
 	end
-	self.sidebar = Sidebar.new(window, context)
-	if self.sidebar and sidebarParent ~= nil then
+	local windowSidebar = type(window) == "table" and type(window.GetSidebar) == "function" and window:GetSidebar() or nil
+	local createSidebar = dependencies.sidebarFactory
+	self.sidebar = windowSidebar or (type(createSidebar) == "function" and createSidebar(window, context) or Sidebar.new(window, context))
+	self.ownsSidebar = self.sidebar ~= windowSidebar
+	if self.ownsSidebar and self.sidebar and sidebarParent ~= nil then
 		if type(self.sidebar.SetEmbedded) == "function" then
 			pcall(self.sidebar.SetEmbedded, self.sidebar, true)
 		end
@@ -183,7 +187,7 @@ function Navigation.new(context, parent)
 	function self:Destroy()
 		self.destroyed = true
 		self.listeners = {}
-		if self.sidebar then
+		if self.ownsSidebar and self.sidebar then
 			self.sidebar:Destroy()
 		end
 		self.tabs = {}

@@ -9,7 +9,7 @@ Configuration is JSON-based, managed by `Core/ConfigManager.lua`.
 | `version` | number | 6 | Configuration schema version |
 | `app.name` | string | "Luhub" | Application name |
 | `app.build` | string | "Blox Fruits" | Build target |
-| `app.version` | string | "6.0.0" | Application version |
+| `app.version` | string | "6.0.1" | Application version |
 | `assets.menu` | string | "" | rbxassetid:// for menu/logo image |
 | `assets.background` | string | "" | rbxassetid:// for background image |
 | `assets.useMenuImage` | boolean | true | Render menu image |

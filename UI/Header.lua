@@ -193,7 +193,7 @@ function Header.new(window, context)
 
 	self.versionLabel = track(create("TextLabel"))
 	if self.versionLabel then
-		self.version = tostring(configGet(context, "app.version", context.version or "6.0.0"))
+		self.version = tostring(configGet(context, "app.version", context.version or "6.0.1"))
 		setProp(self.versionLabel, "Name", "Version")
 		setProp(self.versionLabel, "Text", "v" .. self.version)
 		setProp(self.versionLabel, "Size", udim2(0, 70, 0, 20))

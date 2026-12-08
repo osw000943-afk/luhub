@@ -87,7 +87,7 @@ function Home.new(context)
 
 		if components ~= nil and type(components.Label) == "function" then
 			local ok, label = pcall(components.Label, self.contentFrame, {
-				text = "Luhub v6.0.0  |  Build: Blox Fruits  |  Status: Ready",
+				text = string.format("Luhub v%s  |  Build: Blox Fruits  |  Status: Ready", textOf(context.version or "6.0.1")),
 				position = udim2 and udim2(0, 8, 0, 186) or nil,
 				size = udim2 and udim2(1, -16, 0, 18) or nil,
 				textSize = 12,

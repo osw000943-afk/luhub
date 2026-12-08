@@ -153,12 +153,14 @@ local function track(connection)
 end
 
 function Visuals.Init(context)
-	if state.destroyed then
-		return false, "module destroyed"
-	end
 	if type(context) ~= "table" then
 		return false, "context must be a table"
 	end
+	if state.initialised and not state.destroyed then
+		return true
+	end
+	state.destroyed = false
+	state.enabled = false
 	state.context = context
 	state.root = call(context.ui and context.ui.window, "GetContentFrame", "visuals")
 	state.configSubscription = track(call(context.config, "Subscribe", "visuals", applyConfig))

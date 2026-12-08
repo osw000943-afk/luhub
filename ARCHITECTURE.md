@@ -26,7 +26,7 @@ folders are addressed with `script.Parent.<Folder>.<Name>`.
 
 ```lua
 context = {
-  app = "Luhub", build = "Blox Fruits", version = "6.0.0",
+  app = "Luhub", build = "Blox Fruits", version = "6.0.1",
   logger = Logger, errors = ErrorHandler, events = EventManager,
   signals = { ModuleRegistered, ModuleInitialised, ModuleEnabled, ModuleDisabled,
               ModuleDestroyed, ModuleError, ConfigChanged, NotificationShown,
@@ -35,13 +35,21 @@ context = {
   notifications = Notification, services = { HttpService, RunService,
               UserInputService, TweenService, Players, Lighting, GuiService,
               ContentProvider, TeleportService, workspace, LocalPlayer },
-  ui = {}, modules = {}, bootstrap = Bootstrap, moduleManager = ModuleManager,
+  ui = {
+    status = "not_ready" | "initializing" | "building" | "ready" | "failed" | "destroyed",
+    ready = boolean, window = Window, navigation = Navigation,
+    contentFrames = Window:GetContentFrames(),
+  },
+  modules = {}, bootstrap = Bootstrap, moduleManager = ModuleManager,
 }
 ```
 
-`context.ui` is populated by `Main.lua` before module initialisation with the UI
-objects (`window`, `navigation`, `components`, `theme`, `toast`, `mobile`, `animation`,
-`modal`). Feature modules create their own content frames under `context.ui.window:GetContentFrame(tabId)`.
+Bootstrap creates `context.ui` once; `Main.lua` fills it in-place. Window receives
+that exact context, owns the content-frame map, and is the only content-frame
+creator. Before feature initialization, Main mounts Window, prepares all 16 tab
+frames, selects Dashboard, then sets `context.ui.ready = true`. Every UI-dependent
+module declares a tab ID and ModuleManager verifies the shared context identity,
+ready state, Window readiness, authoritative frame map, and required tab frame.
 
 ## UI contracts
 
@@ -91,7 +99,8 @@ visuals, performance, movement, server, profiles, settings, diagnostics.
 
 `UI/Window.new(context)`:
 `Mount(parent)`, `GetScreenGui()`, `GetContentFrame(tabId)`, `GetHeaderFrame()`,
-`GetSidebarFrame()`, `SetTitle(text)`, `SetVersion(text)`, `Open()`, `Close()`,
+`GetContentFrames()`, `PrepareContentFrames(tabIds)`, `IsReady()`, `GetSidebarFrame()`,
+`GetSidebar()`, `SetTitle(text)`, `SetVersion(text)`, `Open()`, `Close()`,
 `Minimize(bool)`, `IsOpen()`, `IsMinimized()`, `Destroy()`.
 
 `UI/MobileAdapter.new(context)`:
@@ -119,6 +128,12 @@ and returns a table implementing the five lifecycle methods. Feature modules own
 connections via `context.events:ForModule("<Name>")` and `context.cleanup`, and must
 unregister everything in `Destroy()`. No module may create its own Heartbeat loop;
 use one shared signal from `context.services.RunService` and unsubscribe on disable.
+Repeated lifecycle calls are idempotent. Enable requires successful initialization;
+failed stages and tracebacks remain available through `GetStatus()`, and failed
+modules are not retried implicitly by Enable. Shutdown disables enabled modules,
+destroys modules, then releases the UI context and tracked resources. Shutdown
+returns a failure result with operation-specific details if module, UI, or config
+cleanup fails; it does not report cleanup success in that case.
 
 Module names registered by Main.lua: Dashboard, Home, Farm, Quest, Sea, PvP, Skills,
 Weapons, Fruits, Visuals, Performance, Movement, Server, Profiles, Settings, Diagnostics.

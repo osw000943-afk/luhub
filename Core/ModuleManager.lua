@@ -26,6 +26,28 @@ function ModuleManager.new(options)
 		end
 	end
 
+	local function traceback(err)
+		local ok, result = pcall(debug.traceback, tostring(err), 3)
+		return ok and result or tostring(err)
+	end
+
+	local function fail(record, stage, operation, message, dependency, err)
+		local trace = err ~= nil and traceback(err) or traceback(message)
+		record.status = "error"
+		record.error = tostring(message)
+		record.failure = {
+			stage = stage,
+			operation = operation,
+			dependency = dependency,
+			message = record.error,
+			traceback = trace,
+			recovery = "module retained in error state",
+		}
+		log("Error", string.format("module %s %s failed at %s: %s", record.name, stage, operation, record.error), record.failure)
+		broadcast("ModuleError", record.name, record.error, record.failure)
+		return false, record.error
+	end
+
 	function self:Register(name, module, settings)
 		if type(name) ~= "string" or name == "" then
 			return false, "module name is required"
@@ -48,8 +70,14 @@ function ModuleManager.new(options)
 			dependencies = settings.dependencies or {},
 			priority = settings.priority or 100,
 			group = settings.group,
+			tabId = settings.tabId,
+			requiresUI = settings.requiresUI == true,
+			required = settings.required ~= false,
 			status = "registered",
 			error = nil,
+			failure = nil,
+			destroyed = false,
+			initialised = false,
 			enabledAt = nil,
 			initAt = nil,
 		}
@@ -77,45 +105,91 @@ function ModuleManager.new(options)
 		if not record then
 			return false, "module not registered: " .. tostring(name)
 		end
-		if record.status == "initialised" or record.status == "enabled" or record.status == "destroyed" then
-			return false, "module already initialised: " .. name
+		if record.status == "initialised" or record.status == "enabled" then
+			return true
+		end
+		if record.status == "destroyed" then
+			return false, "module was destroyed: " .. name
+		end
+		if record.status == "error" then
+			return false, record.error
 		end
 		if self.initialising[name] then
-			return false, "circular initialisation: " .. name
+			return fail(record, "Init", "dependency resolution", "circular initialisation", name)
+		end
+		local initContext = context or self.context
+		if type(initContext) ~= "table" then
+			return fail(record, "Init", "context validation", "module context must be a table")
+		end
+		if record.requiresUI then
+			local ui = initContext.ui
+			local status = type(ui) == "table" and ui.status or "missing"
+			local window = type(ui) == "table" and ui.window or nil
+			if type(ui) ~= "table" or ui.ready ~= true or type(window) ~= "table" then
+				return fail(
+					record,
+					"Init",
+					"UI context validation",
+					string.format("UI context unavailable (ui.status=%s, ui.ready=%s, window=%s)", tostring(status), tostring(type(ui) == "table" and ui.ready == true), tostring(window ~= nil))
+				)
+			end
+			if type(window.GetContentFrame) ~= "function" or type(window.GetContentFrames) ~= "function" then
+				return fail(record, "Init", "UI context validation", "UI window is missing content-frame APIs")
+			end
+			if window.context ~= initContext then
+				return fail(record, "Init", "UI context validation", "Window was constructed with a different context instance")
+			end
+			if ui.contentFrames ~= window:GetContentFrames() then
+				return fail(record, "Init", "UI context validation", "context.ui.contentFrames is not the Window-owned frame registry")
+			end
+			local readyOk, windowReady = false, nil
+			if type(window.IsReady) == "function" then
+				readyOk, windowReady = pcall(window.IsReady, window)
+			end
+			if not readyOk or windowReady ~= true then
+				return fail(record, "Init", "UI context validation", "UI window is not mounted with prepared content frames")
+			end
+			local frames = window:GetContentFrames()
+			if record.tabId ~= nil and (type(frames) ~= "table" or frames[record.tabId] == nil) then
+				return fail(record, "Init", "UI context validation", "required content frame is missing for tab " .. tostring(record.tabId))
+			end
+		end
+		self.initialising[name] = true
+		record.status = "initialising"
+		local function abort(stage, operation, message, dependency)
+			self.initialising[name] = nil
+			return fail(record, stage, operation, message, dependency)
 		end
 		for _, dependency in ipairs(record.dependencies) do
 			local dependencyRecord = self.modules[dependency]
 			if not dependencyRecord then
-				return false, string.format("module %s depends on unregistered %s", name, dependency)
+				return abort("Init", "dependency resolution", "dependency is not registered: " .. tostring(dependency), dependency)
 			end
-			if dependencyRecord.status == "registered" then
-				local ok, err = self:Init(dependency, context)
+			if self.initialising[dependency] then
+				return abort("Init", "dependency resolution", "circular dependency", dependency)
+			elseif dependencyRecord.status == "registered" then
+				local ok, err = self:Init(dependency, initContext)
 				if not ok then
-					return false, string.format("module %s dependency %s failed: %s", name, dependency, tostring(err))
+					return abort("Init", "dependency initialization", tostring(err), dependency)
 				end
 			elseif dependencyRecord.status == "error" then
-				return false, string.format("module %s dependency %s is in error state", name, dependency)
+				return abort("Init", "dependency validation", "dependency is in error state: " .. tostring(dependencyRecord.error), dependency)
+			elseif dependencyRecord.status == "destroyed" then
+				return abort("Init", "dependency validation", "dependency was destroyed", dependency)
 			end
 		end
-		self.initialising[name] = true
-		local ok, result, detail = pcall(record.instance.Init, record.instance, context or self.context)
+		local ok, result, detail = pcall(record.instance.Init, record.instance, initContext)
 		self.initialising[name] = nil
 		if not ok then
-			record.status = "error"
-			record.error = tostring(result)
-			log("Error", string.format("module %s Init failed: %s", name, record.error))
-			broadcast("ModuleError", name, record.error)
-			return false, record.error
+			return fail(record, "Init", "module.Init(context)", result, nil, result)
 		end
 		if result == false then
-			record.status = "error"
-			record.error = tostring(detail or "Init returned false")
-			log("Error", string.format("module %s Init rejected: %s", name, record.error))
-			broadcast("ModuleError", name, record.error)
-			return false, record.error
+			return fail(record, "Init", "module.Init(context)", detail or "Init returned false")
 		end
 		record.status = "initialised"
+		record.initialised = true
 		record.error = nil
+		record.failure = nil
 		record.initAt = os.time()
 		log("Info", "initialised module " .. name)
 		broadcast("ModuleInitialised", name)
@@ -125,7 +199,12 @@ function ModuleManager.new(options)
 	function self:InitAll(context)
 		local list = table.move(self.order, 1, #self.order, 1, {})
 		table.sort(list, function(a, b)
-			return self.modules[a].priority < self.modules[b].priority
+			local priorityA = self.modules[a].priority
+			local priorityB = self.modules[b].priority
+			if priorityA == priorityB then
+				return a < b
+			end
+			return priorityA < priorityB
 		end)
 		local failures = {}
 		for _, name in ipairs(list) do
@@ -144,28 +223,36 @@ function ModuleManager.new(options)
 		if not record then
 			return false, "module not registered: " .. tostring(name)
 		end
-		if record.status == "destroyed" then
+		if record.status == "destroyed" or record.destroyed then
 			return false, "module was destroyed: " .. name
 		end
 		if record.status == "enabled" then
 			return true
 		end
+		if record.status == "error" then
+			return false, record.error
+		end
 		if record.status == "registered" then
-			local ok, err = self:Init(name)
+			local ok, err = self:Init(name, self.context)
 			if not ok then
 				return false, err
 			end
 		end
+		if record.status ~= "initialised" then
+			return false, string.format("module %s cannot Enable from state %s", name, tostring(record.status))
+		end
 		local ok, result, detail = pcall(record.instance.Enable, record.instance)
 		if not ok or result == false then
-			record.status = "error"
-			record.error = not ok and tostring(result) or tostring(detail or "Enable returned false")
-			log("Error", string.format("module %s Enable failed: %s", name, record.error))
-			broadcast("ModuleError", name, record.error)
-			return false, record.error
+			local err = not ok and result or (detail or "Enable returned false")
+			local failed, failure = fail(record, "Enable", "module.Enable()", err, nil, not ok and result or nil)
+			local cleanupOk, cleanupResult, cleanupDetail = pcall(record.instance.Disable, record.instance)
+			record.failure.recovery = cleanupOk and cleanupResult ~= false and "Disable cleanup succeeded" or ("Disable cleanup failed: " .. tostring(not cleanupOk and cleanupResult or cleanupDetail))
+			log("Warn", string.format("module %s Enable recovery: %s", name, record.failure.recovery), record.failure)
+			return failed, failure
 		end
 		record.status = "enabled"
 		record.error = nil
+		record.failure = nil
 		record.enabledAt = os.time()
 		broadcast("ModuleEnabled", name)
 		return true
@@ -179,45 +266,80 @@ function ModuleManager.new(options)
 		if record.status ~= "enabled" then
 			return true
 		end
-		local ok, err = pcall(record.instance.Disable, record.instance)
+		local ok, result, detail = pcall(record.instance.Disable, record.instance)
 		if not ok then
-			record.status = "error"
-			record.error = tostring(err)
-			log("Error", string.format("module %s Disable failed: %s", name, record.error))
-			return false, record.error
+			return fail(record, "Disable", "module.Disable()", result, nil, result)
+		elseif result == false then
+			return fail(record, "Disable", "module.Disable()", detail or "Disable returned false")
 		end
 		record.status = "initialised"
 		record.error = nil
+		record.failure = nil
 		if self.events and type(self.events.ModuleDisabled) == "table" then
 			pcall(self.events.ModuleDisabled.Fire, self.events.ModuleDisabled, name)
 		end
 		return true
 	end
 
-	function self:Destroy(name)
+	local function destroyModule(name)
 		local record = self.modules[name]
 		if not record then
 			return false, "module not registered: " .. tostring(name)
 		end
-		if record.status == "destroyed" then
+		if record.status == "destroyed" or record.destroyed then
 			return true
 		end
-		local ok, err = pcall(record.instance.Destroy, record.instance)
+		local priorError = record.status == "error" and record.error or nil
+		if record.status == "enabled" then
+			local disabled, disableError = self:Disable(name)
+			if not disabled then
+				priorError = disableError
+			end
+		end
+		if priorError == nil and record.status == "error" then
+			priorError = record.error
+		end
+		local ok, result, detail = pcall(record.instance.Destroy, record.instance)
 		if self.cleanup then
-			pcall(function()
-				self.cleanup:CleanupModule(name)
-			end)
+			if type(self.cleanup.CleanupModule) == "function" then
+				local cleanupOk, cleanupErr = pcall(self.cleanup.CleanupModule, self.cleanup, name)
+				if not cleanupOk then
+					log("Warn", string.format("module %s cleanup failed at CleanupModule: %s", name, tostring(cleanupErr)), { module = name, stage = "Destroy", operation = "CleanupModule" })
+				end
+			end
 		end
 		if self.events and type(self.events.ModuleDestroyed) == "table" then
 			pcall(self.events.ModuleDestroyed.Fire, self.events.ModuleDestroyed, name)
 		end
-		record.status = "destroyed"
-		if not ok then
-			record.error = tostring(err)
-			log("Warn", string.format("module %s Destroy failed: %s", name, record.error))
-			return false, record.error
+		record.destroyed = ok and result ~= false
+		if not ok or result == false then
+			local err = not ok and result or (detail or "Destroy returned false")
+			record.destroyed = false
+			if priorError ~= nil then
+				record.status = "error"
+				record.error = priorError
+				record.failure.cleanupFailure = {
+					stage = "Destroy",
+					operation = "module.Destroy()",
+					message = tostring(err),
+					traceback = traceback(err),
+					recovery = "cleanup remains incomplete",
+				}
+				record.failure.recovery = "original failure retained; Destroy cleanup failed"
+				log("Error", string.format("module %s Destroy cleanup failed after %s failure: %s", name, record.failure.stage, tostring(err)), record.failure)
+				return false, tostring(err)
+			end
+			return fail(record, "Destroy", "module.Destroy()", err, nil, not ok and result or nil)
 		end
+		if priorError ~= nil then
+			record.status = "error"
+			record.error = priorError
+			record.failure.recovery = "Destroy cleanup succeeded; original failure retained"
+			return true
+		end
+		record.status = "destroyed"
 		record.error = nil
+		record.failure = nil
 		return true
 	end
 
@@ -225,8 +347,8 @@ function ModuleManager.new(options)
 		local results = {}
 		for index = #self.order, 1, -1 do
 			local name = self.order[index]
-			if self.modules[name].status ~= "destroyed" then
-				local ok, err = self:Destroy(name)
+			if not self.modules[name].destroyed and self.modules[name].status ~= "destroyed" then
+				local ok, err = destroyModule(name)
 				if not ok then
 					results[name] = err
 				end
@@ -254,9 +376,10 @@ function ModuleManager.new(options)
 			name = name,
 			status = record.status,
 			enabled = record.status == "enabled",
-			initialised = record.status ~= "registered" and record.status ~= "error",
-			destroyed = record.status == "destroyed",
+			initialised = record.initialised,
+			destroyed = record.destroyed or record.status == "destroyed",
 			error = record.error,
+			failure = record.failure,
 			dependencies = table.move(record.dependencies, 1, #record.dependencies, 1, {}),
 			priority = record.priority,
 			group = record.group,
@@ -277,18 +400,34 @@ function ModuleManager.new(options)
 	function self:Count()
 		local counts = { registered = 0, initialised = 0, enabled = 0, error = 0, destroyed = 0 }
 		for _, record in pairs(self.modules) do
-			if counts[record.status] then
-				counts[record.status] += 1
+			if record.status == "registered" then
+				counts.registered += 1
+			elseif record.status == "initialised" then
+				counts.initialised += 1
+			elseif record.status == "enabled" then
+				counts.initialised += 1
+				counts.enabled += 1
+			elseif record.status == "error" then
+				counts.error += 1
+			elseif record.status == "destroyed" then
+				counts.destroyed += 1
 			end
 		end
 		return counts
 	end
 
-	function self:Destroy()
-		self:DestroyAll()
+	function self:Destroy(name)
+		if name ~= nil then
+			return destroyModule(name)
+		end
+		local failures = self:DestroyAll()
+		if next(failures) ~= nil then
+			return false, failures
+		end
 		self.modules = {}
 		self.order = {}
 		self.logger = nil
+		return true
 	end
 
 	return self

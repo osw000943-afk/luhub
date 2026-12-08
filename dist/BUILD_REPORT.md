@@ -7,7 +7,7 @@ Generated from the modular Roblox Luau source by `Build/bundle.lua`.
 - Output: `dist/Luhub-Standalone.lua`
 - Lua source files bundled: 90 (all Core/UI/Modules/Data sources plus `Main.lua`).
 - Feature module registrations: 16 (as declared in `Main.lua`).
-- Static internal dependency edges resolved: 107.
+- Static internal dependency edges resolved: 105.
 - Missing dependencies: none.
 - Optional alternate-layout require paths: 16 (the primary path for each module resolves).
 - Dependency cycles: none; module factories are cached and loaded on demand.

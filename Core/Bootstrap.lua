@@ -1,6 +1,6 @@
 local Bootstrap = {}
 
-Bootstrap.VERSION = "6.0.0"
+Bootstrap.VERSION = "6.0.1"
 
 local Logger = require(script.Parent.Logger)
 local Signal = require(script.Parent.Signal)
@@ -63,11 +63,13 @@ function Bootstrap.new(options)
 			"ContentProvider",
 			"TeleportService",
 		}) do
-			services[name] = getService(name)
+			local overrides = options.services
+			services[name] = type(overrides) == "table" and overrides[name] or getService(name)
 		end
-		services.workspace = game and game.Workspace or nil
-		services.LocalPlayer = nil
-		if services.Players then
+		local overrides = options.services
+		services.workspace = type(overrides) == "table" and overrides.workspace or (game and game.Workspace or nil)
+		services.LocalPlayer = type(overrides) == "table" and overrides.LocalPlayer or nil
+		if services.LocalPlayer == nil and services.Players then
 			local ok, player = pcall(function()
 				return services.Players.LocalPlayer
 			end)
@@ -82,6 +84,7 @@ function Bootstrap.new(options)
 		if self.started then
 			return self.context, false, "bootstrap already started"
 		end
+		self.startupErrors = {}
 		self.started = true
 		local signals = {}
 		for _, name in ipairs(SIGNAL_NAMES) do
@@ -128,7 +131,7 @@ function Bootstrap.new(options)
 			config = config,
 			notifications = notifications,
 			services = self:BuildServices(),
-			ui = {},
+			ui = { status = "not_ready", ready = false },
 			modules = {},
 			bootstrap = self,
 		}
@@ -150,20 +153,38 @@ function Bootstrap.new(options)
 		context.moduleManager = moduleManager
 
 		for _, spec in ipairs(options.modules or {}) do
-			local ok, err = moduleManager:Register(spec.name, spec.module, spec)
+			local ok, err = moduleManager:Register(spec.name, spec.module, spec.settings or spec)
 			if not ok then
 				table.insert(self.startupErrors, tostring(err))
-				logger:Error("module registration: " .. tostring(err))
+				logger:Error("module registration failed at Register: " .. tostring(err), { stage = "Register", operation = "ModuleManager:Register" })
+			else
+				context.modules[spec.name] = spec.module
 			end
 		end
 
 		if type(options.uiInit) == "function" then
-			local ok, err = errors:Capture(options.uiInit, "UI", context)
+			context.ui.status = "initializing"
+			local ok, err = errors:Capture(options.uiInit, "UI", context, context)
 			if not ok then
+				context.ui.ready = false
+				context.ui.status = "failed"
+				context.ui.error = tostring(err)
 				table.insert(self.startupErrors, tostring(err))
+				logger:Critical("UI initialization failed at uiInit(context): " .. tostring(err), {
+					module = "UI",
+					stage = "Init",
+					operation = "uiInit(context)",
+					recovery = "UI-dependent modules remain failed; Enable is skipped",
+				})
 				if config:Get("notifications.enabled") then
 					notifications:Error("UI startup failed", tostring(err))
 				end
+			elseif type(context.ui) ~= "table" or context.ui.ready ~= true then
+				context.ui = type(context.ui) == "table" and context.ui or {}
+				context.ui.status = "failed"
+				context.ui.error = "UI initializer returned without marking context ready"
+				table.insert(self.startupErrors, context.ui.error)
+				logger:Critical(context.ui.error, { module = "UI", stage = "validation", operation = "context.ui.ready" })
 			end
 		end
 
@@ -176,7 +197,7 @@ function Bootstrap.new(options)
 			end
 			if options.autoEnableModules ~= false then
 				for _, spec in ipairs(options.modules or {}) do
-					if moduleManager:Has(spec.name) then
+					if moduleManager:Has(spec.name) and moduleManager:GetStatus(spec.name).status == "initialised" then
 						local enabled, err = moduleManager:Enable(spec.name)
 						if not enabled and err then
 							table.insert(self.startupErrors, spec.name .. ": " .. tostring(err))
@@ -186,12 +207,38 @@ function Bootstrap.new(options)
 			end
 		end
 
-		logger:Info(string.format("Luhub %s started (%d modules, %d startup errors)", self.version, #(options.modules or {}), #self.startupErrors))
+		local counts = moduleManager:Count()
+		local total = #moduleManager:GetAll()
+		local initialised = counts.initialised
+		local failedNames = {}
+		for _, record in ipairs(moduleManager:GetAll()) do
+			if record.status == "error" then
+				table.insert(failedNames, record.name)
+			end
+		end
+		local summary = string.format(
+			"Luhub %s startup: registered=%d, initialized=%d/%d, enabled=%d/%d, failed=%d (%s), unresolved errors=%d",
+			self.version,
+			total,
+			initialised,
+			total,
+			counts.enabled,
+			total,
+			counts.error,
+			#failedNames > 0 and table.concat(failedNames, ", ") or "none",
+			#self.startupErrors
+		)
+		local success = #self.startupErrors == 0 and counts.error == 0
+		if success then
+			logger:Info(summary)
+		else
+			logger:Critical(summary, { failedModules = failedNames, unresolvedErrors = #self.startupErrors })
+		end
 		signals.StartupComplete:Fire(self.startupErrors)
 		if config:Get("notifications.enabled") and #self.startupErrors > 0 then
 			notifications:Warn("Startup warnings", #self.startupErrors .. " issue(s) recorded in Diagnostics")
 		end
-		return context, #self.startupErrors == 0, self.startupErrors
+		return context, success, self.startupErrors
 	end
 
 	function self:Shutdown()
@@ -199,15 +246,22 @@ function Bootstrap.new(options)
 			return true
 		end
 		local context = self.context
-		if context.modules then
-			for _, module in pairs(context.modules) do
-				pcall(function()
-					module:Destroy()
-				end)
+		local shutdownErrors = {}
+		if context.moduleManager then
+			local failures = context.moduleManager:DestroyAll()
+			for name, err in pairs(failures) do
+				local message = string.format("module %s Destroy failed during shutdown: %s", name, tostring(err))
+				table.insert(shutdownErrors, message)
+				context.logger:Error(message, { module = name, stage = "Destroy", operation = "module.Destroy()" })
 			end
 		end
-		if context.moduleManager then
-			context.moduleManager:DestroyAll()
+		if context.ui and type(context.ui.Destroy) == "function" then
+			local ok, err = pcall(context.ui.Destroy, context.ui)
+			if not ok then
+				local message = "UI Destroy failed during shutdown: " .. tostring(err)
+				table.insert(shutdownErrors, message)
+				context.logger:Error(message, { stage = "Destroy", operation = "ui.Destroy()" })
+			end
 		end
 		if context.signals then
 			context.signals.Shutdown:Fire()
@@ -219,8 +273,18 @@ function Bootstrap.new(options)
 			context.events:DisconnectAll()
 		end
 		if context.config then
-			context.config:Flush()
-			context.config:Destroy()
+			local ok, result, err = pcall(context.config.Flush, context.config)
+			if not ok or result == false then
+				local message = "config Flush failed during shutdown: " .. tostring(not ok and result or err)
+				table.insert(shutdownErrors, message)
+				context.logger:Error(message, { stage = "Destroy", operation = "config.Flush()" })
+			end
+			local destroyOk, destroyErr = pcall(context.config.Destroy, context.config)
+			if not destroyOk then
+				local message = "config Destroy failed during shutdown: " .. tostring(destroyErr)
+				table.insert(shutdownErrors, message)
+				context.logger:Error(message, { stage = "Destroy", operation = "config.Destroy()" })
+			end
 		end
 		if context.notifications then
 			context.notifications:Destroy()
@@ -229,6 +293,9 @@ function Bootstrap.new(options)
 			context.errors:Destroy()
 		end
 		self.started = false
+		if #shutdownErrors > 0 then
+			return false, shutdownErrors
+		end
 		return true
 	end
 

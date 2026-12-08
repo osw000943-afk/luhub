@@ -125,6 +125,9 @@ function Window.new(context)
 	self.open = false
 	self.minimized = false
 	self.destroyed = false
+	self.mounted = false
+	self.contentFramesReady = false
+	self.selectedTab = nil
 	self.drag = { active = false, candidate = false, pointer = nil, position = nil }
 	self.width = 900
 	self.height = 560
@@ -213,9 +216,9 @@ function Window.new(context)
 		end
 		setProp(self.contentContainer, "Size", udim2(1, -sidebarWidth, 1, -headerHeight))
 		setProp(self.contentContainer, "Position", udim2(0, sidebarWidth, 0, headerHeight))
-		for _, entry in pairs(self.frames) do
-			setProp(entry.frame, "CanvasSize", udim2(0, 0, 1, 0))
-			setProp(entry.frame, "ScrollBarThickness", math.floor(6 * scale))
+		for _, frame in pairs(self.frames) do
+			setProp(frame, "CanvasSize", udim2(0, 0, 1, 0))
+			setProp(frame, "ScrollBarThickness", math.floor(6 * scale))
 		end
 	end
 
@@ -241,12 +244,22 @@ function Window.new(context)
 		if parent == nil then
 			return false, "PlayerGui parent is unavailable"
 		end
+		if self.mounted then
+			if getProp(self.screenGui, "Parent") == parent then
+				return true
+			end
+			return false, "ScreenGui is already mounted under a different parent"
+		end
 		local ok, err = pcall(function()
 			self.screenGui.Parent = parent
 		end)
 		if not ok then
 			return false, "could not mount ScreenGui: " .. tostring(err)
 		end
+		if getProp(self.screenGui, "Parent") ~= parent then
+			return false, "ScreenGui parent assignment did not take effect"
+		end
+		self.mounted = true
 		return true
 	end
 
@@ -262,19 +275,29 @@ function Window.new(context)
 		return self.sidebar and self.sidebar:GetFrame() or nil
 	end
 
+	function self:GetSidebar()
+		return self.sidebar
+	end
+
 	function self:GetContentFrame(tabId)
 		if self.destroyed then
 			return nil
 		end
-		local id = tostring(tabId)
-		for key, entry in pairs(self.frames) do
+		if type(tabId) ~= "string" or tabId == "" then
+			return nil
+		end
+		if self.contentContainer == nil then
+			return nil
+		end
+		local id = tabId
+		for key, frame in pairs(self.frames) do
 			if key ~= id then
-				setProp(entry.frame, "Visible", false)
+				setProp(frame, "Visible", false)
 			end
 		end
-		local entry = self.frames[id]
-		if not entry then
-			local frame = create("ScrollingFrame") or create("Frame")
+		local frame = self.frames[id]
+		if not frame then
+			frame = create("ScrollingFrame") or create("Frame")
 			if frame == nil then
 				return nil
 			end
@@ -286,11 +309,45 @@ function Window.new(context)
 			setProp(frame, "CanvasSize", udim2(0, 0, 1, 0))
 			setProp(frame, "ScrollBarThickness", 6)
 			setProp(frame, "Parent", self.contentContainer)
-			entry = { frame = frame }
-			self.frames[id] = entry
+			if getProp(frame, "Parent") ~= self.contentContainer then
+				pcall(frame.Destroy, frame)
+				return nil
+			end
+			self.frames[id] = frame
 		end
-		setProp(entry.frame, "Visible", true)
-		return entry.frame
+		setProp(frame, "Visible", true)
+		self.selectedTab = id
+		return frame
+	end
+
+	function self:GetContentFrames()
+		return self.frames
+	end
+
+	function self:PrepareContentFrames(tabIds)
+		if self.destroyed then
+			return false, "window has been destroyed"
+		end
+		if type(tabIds) ~= "table" or #tabIds == 0 then
+			return false, "tab ids are required to prepare content frames"
+		end
+		for _, tabId in ipairs(tabIds) do
+			local frame = self:GetContentFrame(tabId)
+			if frame == nil then
+				return false, string.format("could not create content frame for tab %s", tostring(tabId))
+			end
+		end
+		self.contentFramesReady = true
+		return true
+	end
+
+	function self:IsReady()
+		return not self.destroyed
+			and self.mounted
+			and self.contentFramesReady
+			and self.screenGui ~= nil
+			and self.mainFrame ~= nil
+			and self.contentContainer ~= nil
 	end
 
 	function self:SetTitle(value)
@@ -377,7 +434,9 @@ function Window.new(context)
 				self.screenGui:Destroy()
 			end)
 		end
-		self.frames = {}
+		table.clear(self.frames)
+		self.mounted = false
+		self.contentFramesReady = false
 		self.context = nil
 	end
 
