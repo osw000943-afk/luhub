@@ -3,6 +3,16 @@
 ## Unreleased — Blank UI and catalog recovery
 
 ### Fixed
+- Added a central `AssetManager` that validates Roblox `rbxassetid://` IDs, caches
+  unique assets, performs non-blocking preload with timeout, and preserves the
+  themed fallback if an image fails.
+- Replaced the oversized window behavior with compact bounded dimensions,
+  sidebar collapse/restore, close/minimize restore controls, and mobile-aware sizing.
+- Updated the primary purple theme to the requested background, surface, card,
+  accent, text, and border palette.
+- Added safe cleanup retry for tracked resources and a module lifecycle `Retry`
+  operation that reinitializes and enables a failed module only after explicit call.
+- Added Diagnostics log-level filtering, clear-log actions, and asset status details.
 - Made content-frame lookup side-effect free; only Navigation changes selected-frame visibility, so module initialization can no longer hide the Dashboard.
 - Bound existing component factories for both method-style and direct calls, fixing feature controls that were initialized without reaching their intended parent.
 - Normalized map-shaped catalogs before browsing and corrected skill/visual data-helper calls that returned empty results.

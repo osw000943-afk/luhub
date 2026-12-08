@@ -51,6 +51,7 @@ function DiagnosticsModule.new(context)
 	local components = type(ui) == "table" and ui.components or nil
 	local detailLabel = nil
 	local exportBox = nil
+	local levelFilter = "ALL"
 
 	local function buildReport()
 		local lines = {
@@ -118,6 +119,19 @@ function DiagnosticsModule.new(context)
 			local entry = errors[index]
 			table.insert(lines, string.format("%s: %s", tostring(entry.module or "unknown"), tostring(entry.message or "unknown error")))
 		end
+		local history = type(context.logger) == "table" and call(context.logger, "GetHistory") or {}
+		table.insert(lines, "Log history:")
+		for _, entry in ipairs(history or {}) do
+			if levelFilter == "ALL" or tostring(entry.level) == levelFilter then
+				table.insert(lines, string.format(
+					"%s | %s | %s | %s",
+					tostring(entry.timestamp or ""),
+					tostring(entry.level or ""),
+					tostring(entry.module or ""),
+					tostring(entry.message or "")
+				))
+			end
+		end
 		return table.concat(lines, "\n")
 	end
 
@@ -149,6 +163,22 @@ function DiagnosticsModule.new(context)
 			call(exportBox, "SetText", self.exportText)
 		end
 		return self.exportText
+	end
+
+	local function clearLogs()
+		if type(context.logger) == "table" and type(context.logger.Clear) == "function" then
+			pcall(context.logger.Clear, context.logger)
+		end
+		if type(context.errors) == "table" and type(context.errors.Clear) == "function" then
+			pcall(context.errors.Clear, context.errors)
+		end
+		self.history = {}
+		self.exportText = ""
+		if exportBox ~= nil then
+			call(exportBox, "SetText", "")
+		end
+		refreshReport()
+		return true
 	end
 
 	local function getContentFrame(tabId)
@@ -240,6 +270,31 @@ function DiagnosticsModule.new(context)
 				call(exportButton, "SetCallback", exportLogs)
 				self.uiObjects.exportButton = exportButton
 			end
+			local clearOk, clearButton = pcall(components.Button, components, self.contentFrame, {
+				text = "Clear log history",
+				position = udim2(0, 404, 0, 326),
+				size = udim2(0, 170, 0, 36),
+			})
+			if clearOk and clearButton ~= nil then
+				call(clearButton, "SetCallback", clearLogs)
+				self.uiObjects.clearButton = clearButton
+			end
+		end
+		if components ~= nil and type(components.Dropdown) == "function" then
+			local ok, dropdown = pcall(components.Dropdown, components, self.contentFrame, {
+				label = "Log level",
+				items = { "ALL", "INFO", "WARN", "ERROR", "DEBUG", "CRITICAL" },
+				value = levelFilter,
+				position = udim2(1, -190, 0, 326),
+				size = udim2(0, 182, 0, 36),
+				onChange = function(value)
+					levelFilter = tostring(value or "ALL")
+					refreshReport()
+				end,
+			})
+			if ok and dropdown ~= nil then
+				self.uiObjects.levelFilter = dropdown
+			end
 		end
 		if components ~= nil and type(components.TextBox) == "function" then
 			local ok, box = pcall(components.TextBox, components, self.contentFrame, {
@@ -327,6 +382,7 @@ function DiagnosticsModule.new(context)
 			destroyed = self.destroyed,
 			historyCount = #self.history,
 			exportAvailable = context.logger ~= nil and context.errors ~= nil,
+			levelFilter = levelFilter,
 			assetStatus = ui and ui.assetStatus or {},
 		}
 	end

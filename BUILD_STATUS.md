@@ -11,9 +11,10 @@
 
 | Check | Result | Detail |
 |---|---|---|
-| Luau syntax | PASS | `luau-compile` compiled all 95 `.lua` files in `Core/`, `UI/`, `Modules/`, `Data/`, and `Tests/`. |
+| Luau syntax | PASS | `luau-compile` compiled all 97 `.lua` files in `Core/`, `UI/`, `Modules/`, `Data/`, and `Tests/`. |
 | Catalog normalization smoke test | PASS | Luau CLI verified non-empty Fruit/Weapon catalogs and deterministic map-key ordering. |
-| Standalone bundle | PASS | Canonical builder produced `dist/Luhub-Standalone.lua` from 90 Lua sources; 110 internal dependency edges, no missing dependencies/cycles, compiler PASS. |
+| Asset and cleanup smoke test | PASS | Luau CLI verified duplicate asset preload avoidance, valid-ID resolution, and cleanup retry retention. |
+| Standalone bundle | PASS | Canonical builder produced `dist/Luhub-Standalone.lua` from 91 Lua sources; 111 internal dependency edges, no missing dependencies/cycles, compiler PASS. |
 | Git whitespace check | PASS | `git diff --check` reported no whitespace errors. |
 | Roblox Studio GUI/runtime suite | NOT RUN | This environment has no Roblox client or Studio runtime. |
 

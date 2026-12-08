@@ -259,6 +259,7 @@ function Sidebar.new(window, context)
 			setProp(item.button, "BackgroundColor3", themeColor(context, "SecondarySurface", rgb(0.15, 0.11, 0.22)))
 			setProp(item.button, "TextColor3", themeColor(context, "Text", rgb(0.95, 0.94, 0.98)))
 			setProp(item.button, "BorderSizePixel", 0)
+			setProp(item.button, "AutoButtonColor", true)
 			setProp(item.button, "Font", font("Gotham"))
 			local okAlignment, leftAlignment = pcall(function()
 				return Enum.TextXAlignment.Left
@@ -267,6 +268,11 @@ function Sidebar.new(window, context)
 				setProp(item.button, "TextXAlignment", leftAlignment)
 			end
 			setProp(item.button, "Parent", self.frame)
+			local buttonCorner = track(create("UICorner"))
+			if buttonCorner then
+				setProp(buttonCorner, "CornerRadius", udim(0, 8))
+				setProp(buttonCorner, "Parent", item.button)
+			end
 			item.indicator = track(create("Frame"))
 			if item.indicator then
 				setProp(item.indicator, "Name", "Indicator")
@@ -300,8 +306,15 @@ function Sidebar.new(window, context)
 		end
 
 		function item:SetActive(active)
+			local isActive = active == true
 			if item.indicator then
-				setProp(item.indicator, "Visible", active == true)
+				setProp(item.indicator, "Visible", isActive)
+			end
+			if item.button then
+				setProp(item.button, "BackgroundColor3", isActive
+					and themeColor(context, "Accent", rgb(0.55, 0.31, 0.9))
+					or themeColor(context, "SecondarySurface", rgb(0.15, 0.11, 0.22)))
+				setProp(item.button, "BackgroundTransparency", isActive and 0.2 or 0)
 			end
 			return item
 		end
@@ -310,6 +323,8 @@ function Sidebar.new(window, context)
 			item.enabled = enabled ~= false
 			if item.button then
 				setProp(item.button, "Active", item.enabled)
+				setProp(item.button, "AutoButtonColor", item.enabled)
+				setProp(item.button, "TextTransparency", item.enabled and 0 or 0.4)
 			end
 			return item
 		end

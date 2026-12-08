@@ -97,6 +97,27 @@ check(not activated and string.find(activationError, "intentional Enable failure
 check(cleanupCalls == 1, "run Disable recovery after partial Enable failure")
 check(manager:GetStatus("EnableFailure").failure.stage == "Enable", "retain Enable failure stage")
 
+local retryAttempts = 0
+local retryableModule = {
+	Init = function()
+		retryAttempts += 1
+		if retryAttempts == 1 then
+			return false, "retry once"
+		end
+		return true
+	end,
+	Enable = function() return true end,
+	Disable = function() return true end,
+	Destroy = function() return true end,
+	GetStatus = function() return {} end,
+}
+check(manager:Register("Retryable", retryableModule), "register retryable module")
+check(not manager:Init("Retryable"), "initial retry starts in error state")
+check(manager:GetStatus("Retryable").status == "error", "Retryable remains failed after first Init")
+check(manager:Retry("Retryable"), "retry reinitializes and enables failed module")
+check(manager:IsEnabled("Retryable"), "retry leaves module enabled")
+check(retryAttempts == 2, "retry invokes Init again exactly once")
+
 local dependencyManager = ModuleManager.new({ logger = logger, context = {} })
 check(dependencyManager:Register("Dependent", module, { dependencies = { "Missing" } }), "register dependency test")
 local dependencyOk, dependencyError = dependencyManager:Init("Dependent")

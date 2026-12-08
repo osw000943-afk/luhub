@@ -112,6 +112,7 @@ function Header.new(window, context)
 	self.window = window
 	self.context = context
 	self.minimizeCallbacks = {}
+	self.sidebarCallbacks = {}
 	self.closeCallbacks = {}
 	self.connections = {}
 	self.destroyed = false
@@ -149,9 +150,15 @@ function Header.new(window, context)
 	if type(assets) ~= "table" then
 		assets = {}
 	end
-	local menu = assets.menu
 	local useMenuImage = assets.useMenuImage ~= false
-	if type(menu) == "string" and menu ~= "" and useMenuImage then
+	local assetManager = context.ui and context.ui.assetManager
+	local menu
+	if useMenuImage and type(assetManager) == "table" and type(assetManager.GetImage) == "function" then
+		menu = assetManager:GetImage("menu")
+	elseif useMenuImage and type(assets.menu) == "string" and string.match(assets.menu, "^rbxassetid://%d+$") then
+		menu = assets.menu
+	end
+	if type(menu) == "string" and menu ~= "" then
 		self.logo = track(create("ImageLabel"))
 		if self.logo then
 			setProp(self.logo, "Name", "Logo")
@@ -163,19 +170,29 @@ function Header.new(window, context)
 			self.logoFallback = track(create("TextLabel"))
 			if self.logoFallback then
 				setProp(self.logoFallback, "Name", "LogoFallback")
-				setProp(self.logoFallback, "Text", "LUHUB")
-				setProp(self.logoFallback, "Size", udim2(0, 92, 0, 36))
+				setProp(self.logoFallback, "Text", "L")
+				setProp(self.logoFallback, "Size", udim2(0, 36, 0, 36))
 				setProp(self.logoFallback, "Position", udim2(0, 12, 0.5, -18))
 				setProp(self.logoFallback, "BackgroundTransparency", 1)
 				setProp(self.logoFallback, "Font", font("GothamBold"))
 				setProp(self.logoFallback, "TextColor3", accent)
+				local okCenter, centerAlignment = pcall(function()
+					return Enum.TextXAlignment.Center
+				end)
+				if okCenter then
+					setProp(self.logoFallback, "TextXAlignment", centerAlignment)
+				end
 				setProp(self.logoFallback, "Visible", false)
 				setProp(self.logoFallback, "Parent", self.frame)
 			end
 			local loadedSignal = self.logo.ImageLoaded
 			if loadedSignal and type(loadedSignal.Connect) == "function" then
 				local ok, connection = pcall(loadedSignal.Connect, loadedSignal, function()
-					setAssetStatus(context, "menu", "loaded")
+					if type(assetManager) == "table" and type(assetManager.SetDisplayStatus) == "function" then
+						assetManager:SetDisplayStatus("menu", "loaded")
+					else
+						setAssetStatus(context, "menu", "loaded")
+					end
 				end)
 				if ok and connection then
 					table.insert(self.connections, connection)
@@ -186,7 +203,11 @@ function Header.new(window, context)
 				local ok, connection = pcall(failedSignal.Connect, failedSignal, function(message)
 					setProp(self.logo, "Visible", false)
 					setProp(self.logoFallback, "Visible", self.logoFallback ~= nil)
-					setAssetStatus(context, "menu", "failed", tostring(message or "Roblox could not load the configured image"))
+					if type(assetManager) == "table" and type(assetManager.SetDisplayStatus) == "function" then
+						assetManager:SetDisplayStatus("menu", "failed", tostring(message or "Roblox could not load the configured image"))
+					else
+						setAssetStatus(context, "menu", "failed", tostring(message or "Roblox could not load the configured image"))
+					end
 					local logger = context.logger
 					if type(logger) == "table" and type(logger.Warn) == "function" then
 						logger:Warn("menu asset failed to load; using text fallback", { asset = "menu", detail = tostring(message) })
@@ -202,21 +223,26 @@ function Header.new(window, context)
 		self.logo = track(create("TextLabel"))
 		if self.logo then
 			setProp(self.logo, "Name", "Logo")
-			setProp(self.logo, "Text", "LUHUB")
-			setProp(self.logo, "Size", udim2(0, 92, 0, 36))
+			setProp(self.logo, "Text", "L")
+			setProp(self.logo, "Size", udim2(0, 36, 0, 36))
 			setProp(self.logo, "Position", udim2(0, 12, 0.5, -18))
 			setProp(self.logo, "BackgroundTransparency", 1)
 			setProp(self.logo, "Font", font("GothamBold"))
 			setProp(self.logo, "TextColor3", accent)
-			local okAlignment, leftAlignment = pcall(function()
-				return Enum.TextXAlignment.Left
+			local okAlignment, centerAlignment = pcall(function()
+				return Enum.TextXAlignment.Center
 			end)
 			if okAlignment then
-				setProp(self.logo, "TextXAlignment", leftAlignment)
+				setProp(self.logo, "TextXAlignment", centerAlignment)
 			end
 			setProp(self.logo, "Parent", self.frame)
 		end
-		setAssetStatus(context, "menu", type(menu) == "string" and menu ~= "" and not useMenuImage and "disabled" or "unconfigured")
+		if useMenuImage and type(assetManager) == "table" and type(assetManager.GetStatus) == "function" then
+			local status = assetManager:GetStatus("menu")
+			setAssetStatus(context, "menu", status.status, status.detail)
+		else
+			setAssetStatus(context, "menu", useMenuImage and "unconfigured" or "disabled")
+		end
 	end
 
 	self.titleLabel = track(create("TextLabel"))
@@ -225,7 +251,7 @@ function Header.new(window, context)
 		setProp(self.titleLabel, "Name", "Title")
 		setProp(self.titleLabel, "Text", self.title)
 		setProp(self.titleLabel, "Size", udim2(1, -260, 0, 26))
-		setProp(self.titleLabel, "Position", udim2(0, 116, 0, 10))
+		setProp(self.titleLabel, "Position", udim2(0, 56, 0, 10))
 		setProp(self.titleLabel, "BackgroundTransparency", 1)
 		setProp(self.titleLabel, "Font", font("GothamBold"))
 		setProp(self.titleLabel, "TextColor3", text)
@@ -244,7 +270,7 @@ function Header.new(window, context)
 		setProp(self.versionLabel, "Name", "Version")
 		setProp(self.versionLabel, "Text", "v" .. self.version)
 		setProp(self.versionLabel, "Size", udim2(0, 70, 0, 20))
-		setProp(self.versionLabel, "Position", udim2(0, 116, 0, 30))
+		setProp(self.versionLabel, "Position", udim2(0, 56, 0, 30))
 		setProp(self.versionLabel, "BackgroundTransparency", 1)
 		setProp(self.versionLabel, "Font", font("Gotham"))
 		setProp(self.versionLabel, "TextColor3", secondary)
@@ -255,6 +281,19 @@ function Header.new(window, context)
 			setProp(self.versionLabel, "TextXAlignment", versionAlignment)
 		end
 		setProp(self.versionLabel, "Parent", self.frame)
+	end
+
+	self.statusLabel = track(create("TextLabel"))
+	if self.statusLabel then
+		setProp(self.statusLabel, "Name", "ApplicationStatus")
+		setProp(self.statusLabel, "Text", "Starting")
+		setProp(self.statusLabel, "Size", udim2(0, 78, 0, 24))
+		setProp(self.statusLabel, "Position", udim2(1, -170, 0.5, -12))
+		setProp(self.statusLabel, "BackgroundTransparency", 1)
+		setProp(self.statusLabel, "Font", font("Gotham"))
+		setProp(self.statusLabel, "TextSize", 11)
+		setProp(self.statusLabel, "TextColor3", themeColor(context, "Success", rgb(0.28, 0.78, 0.5)))
+		setProp(self.statusLabel, "Parent", self.frame)
 	end
 
 	self.minimizeButton = track(create("TextButton"))
@@ -269,6 +308,31 @@ function Header.new(window, context)
 		setProp(self.minimizeButton, "Parent", self.frame)
 		for _, connection in ipairs(connectButton(self.minimizeButton, function()
 			for _, callback in ipairs(table.move(self.minimizeCallbacks, 1, #self.minimizeCallbacks, 1, {})) do
+				pcall(callback)
+			end
+		end)) do
+			table.insert(self.connections, connection)
+		end
+	end
+
+	self.sidebarButton = track(create("TextButton"))
+	if self.sidebarButton then
+		setProp(self.sidebarButton, "Name", "ToggleSidebar")
+		setProp(self.sidebarButton, "Text", "‹")
+		setProp(self.sidebarButton, "Size", udim2(0, 30, 0, 30))
+		setProp(self.sidebarButton, "Position", udim2(1, -158, 0.5, -15))
+		setProp(self.sidebarButton, "BackgroundColor3", themeColor(context, "SecondarySurface", rgb(0.15, 0.11, 0.22)))
+		setProp(self.sidebarButton, "TextColor3", text)
+		setProp(self.sidebarButton, "BorderSizePixel", 0)
+		setProp(self.sidebarButton, "AutoButtonColor", true)
+		setProp(self.sidebarButton, "Parent", self.frame)
+		local sidebarCorner = track(create("UICorner"))
+		if sidebarCorner then
+			setProp(sidebarCorner, "CornerRadius", udim(0, 8))
+			setProp(sidebarCorner, "Parent", self.sidebarButton)
+		end
+		for _, connection in ipairs(connectButton(self.sidebarButton, function()
+			for _, callback in ipairs(table.move(self.sidebarCallbacks, 1, #self.sidebarCallbacks, 1, {})) do
 				pcall(callback)
 			end
 		end)) do
@@ -299,6 +363,10 @@ function Header.new(window, context)
 		return self.frame
 	end
 
+	function self:GetSidebarButton()
+		return self.sidebarButton
+	end
+
 	function self:SetTitle(value)
 		self.title = tostring(value)
 		if self.titleLabel then
@@ -315,11 +383,36 @@ function Header.new(window, context)
 		return self.version
 	end
 
+	function self:SetStatus(value)
+		self.status = tostring(value or "")
+		if self.statusLabel then
+			setProp(self.statusLabel, "Text", self.status)
+			local isError = string.find(string.lower(self.status), "issue", 1, true) ~= nil
+			setProp(self.statusLabel, "TextColor3", isError
+				and themeColor(context, "Error", rgb(0.9, 0.3, 0.35))
+				or themeColor(context, "Success", rgb(0.28, 0.78, 0.5)))
+		end
+		return self.status
+	end
+
 	function self:OnMinimize(callback)
 		if type(callback) == "function" then
 			table.insert(self.minimizeCallbacks, callback)
 		end
 		return self
+	end
+
+	function self:OnSidebarToggle(callback)
+		if type(callback) == "function" then
+			table.insert(self.sidebarCallbacks, callback)
+		end
+		return self
+	end
+
+	function self:SetSidebarCollapsed(collapsed)
+		if self.sidebarButton then
+			setProp(self.sidebarButton, "Text", collapsed and "›" or "‹")
+		end
 	end
 
 	function self:OnClose(callback)
@@ -338,6 +431,7 @@ function Header.new(window, context)
 		end
 		self.connections = {}
 		self.minimizeCallbacks = {}
+		self.sidebarCallbacks = {}
 		self.closeCallbacks = {}
 		self.context = nil
 		self.window = nil

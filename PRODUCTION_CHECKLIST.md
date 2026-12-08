@@ -7,8 +7,9 @@ release gate remains closed until Roblox Studio checks are run and recorded.
 
 - [x] Compile all Luau source and test files.
 - [x] Smoke-test Fruit and Weapon catalog normalization in Luau.
+- [x] Smoke-test AssetManager cache/ID validation and cleanup retry in Luau CLI.
 - [x] Regenerate the standalone distribution after source changes.
-- [x] Confirm the build report reports 90 bundled Lua sources, 110 resolved dependency edges, no missing dependencies/cycles, and compiler PASS.
+- [x] Confirm the build report reports 91 bundled Lua sources, 111 resolved dependency edges, no missing dependencies/cycles, and compiler PASS.
 
 ## Roblox Studio acceptance checks
 
@@ -23,6 +24,7 @@ release gate remains closed until Roblox Studio checks are run and recorded.
 - [ ] Verify profile import/export rejects invalid payloads without discarding existing settings.
 - [ ] Verify player data and session metrics display unavailable states when the client cannot provide them.
 - [ ] Verify configured images both load and fail gracefully.
+- [ ] Publish both supplied PNG assets and configure valid `rbxassetid://` IDs.
 - [ ] Verify portrait and landscape mobile layouts, scrolling, and touch interaction.
 - [ ] Run repeated startup/shutdown and confirm connections/resources are released.
 - [ ] Confirm Diagnostics reflects module state/errors and produces copyable export text.

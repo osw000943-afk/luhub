@@ -121,12 +121,19 @@ function ThemeSettings.new(first, second)
 		end
 		local theme = ui and ui.theme
 		if hasMethod(theme, "SetTheme") then
-			local ok, err = pcall(theme.SetTheme, theme, name)
+			local ok, applied, detail = pcall(theme.SetTheme, theme, name)
 			if not ok then
-				return false, tostring(err)
+				return false, tostring(applied)
+			elseif applied == false then
+				return false, tostring(detail or "theme could not be persisted")
 			end
+			self:Refresh()
+			return true, name
 		end
-		configSet(config, "ui.theme", name)
+		local saved, saveError = configSet(config, "ui.theme", name)
+		if not saved then
+			return false, saveError
+		end
 		self:Refresh()
 		return true, name
 	end

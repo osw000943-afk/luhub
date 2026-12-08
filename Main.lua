@@ -3,6 +3,7 @@ local Bootstrap = require(script.Parent.Core.Bootstrap)
 local ThemeManager = require(script.Parent.UI.ThemeManager)
 local Components = require(script.Parent.UI.Components)
 local AnimationManager = require(script.Parent.UI.AnimationManager)
+local AssetManager = require(script.Parent.UI.AssetManager)
 local MobileAdapter = require(script.Parent.UI.MobileAdapter)
 local Window = require(script.Parent.UI.Window)
 local Navigation = require(script.Parent.UI.Navigation)
@@ -88,6 +89,7 @@ function Luhub.buildUI(context)
 			{ "mobile", self.mobile },
 			{ "window", self.window },
 			{ "components", self.components },
+			{ "assetManager", self.assetManager },
 			{ "theme", self.theme },
 		}) do
 			local ok, err = destroy(resource[1], resource[2])
@@ -122,6 +124,9 @@ function Luhub.buildUI(context)
 
 	local animation = AnimationManager.new(context)
 	ui.animation = animation
+
+	local assetManager = AssetManager.new(context)
+	ui.assetManager = assetManager
 
 	local mobile = MobileAdapter.new(context)
 	ui.mobile = mobile
@@ -338,6 +343,9 @@ function Luhub.start(options)
 	})
 
 	local context, ok, errors = bootstrap:Start()
+	if context and context.ui and context.ui.window and type(context.ui.window.SetStatus) == "function" then
+		context.ui.window:SetStatus(ok and "Ready" or "Issues")
+	end
 	if context and context.ui and context.ui.loading and type(context.ui.loading.Hide) == "function" then
 		context.ui.loading:Hide()
 	end

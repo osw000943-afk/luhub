@@ -107,31 +107,55 @@ function CleanupManager.new(options)
 	function self:CleanupModule(moduleName)
 		local bucket = self.entries[moduleName]
 		if not bucket then
-			return 0
+			return 0, {}
 		end
-		self.entries[moduleName] = nil
 		local removed = 0
+		local failures = {}
+		local remaining = {}
 		for index = #bucket, 1, -1 do
 			local entry = bucket[index]
 			if entry.active then
-				entry.active = false
 				local ok, err = pcall(entry.cleanup)
-				if not ok then
+				if ok then
+					entry.active = false
+					removed += 1
+					self.count = math.max(0, self.count - 1)
+				else
+					table.insert(remaining, entry)
+					local failure = {
+						kind = entry.kind,
+						message = tostring(err),
+					}
+					table.insert(failures, failure)
 					log("Warn", string.format("cleanup failed for %s (%s): %s", moduleName, entry.kind, tostring(err)))
 				end
-				removed += 1
-				self.count = math.max(0, self.count - 1)
 			end
 		end
-		return removed
+		if #remaining > 0 then
+			local ordered = {}
+			for index = #remaining, 1, -1 do
+				table.insert(ordered, remaining[index])
+			end
+			self.entries[moduleName] = ordered
+		else
+			self.entries[moduleName] = nil
+		end
+		return removed, failures
 	end
 
 	function self:CleanupAll()
 		local removed = 0
-		for moduleName in pairs(self.entries) do
-			removed += self:CleanupModule(moduleName)
+		local failures = {}
+		local modules = self:GetModules()
+		for _, moduleName in ipairs(modules) do
+			local count, moduleFailures = self:CleanupModule(moduleName)
+			removed += count
+			for _, failure in ipairs(moduleFailures) do
+				failure.module = moduleName
+				table.insert(failures, failure)
+			end
 		end
-		return removed
+		return removed, failures
 	end
 
 	function self:Count(moduleName)

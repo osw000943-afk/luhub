@@ -89,6 +89,11 @@ Methods: `Show()`, `Hide()`, `IsVisible()`, `SetCallback(fn)`, `Destroy()`, `Get
 
 `UI/LoadingScreen.new(context, parent)`: `SetProgress(0..1)`, `SetMessage(text)`, `Hide()`, `Show()`, `Destroy()`.
 
+`UI/AssetManager.new(context, options)`: validates Roblox asset IDs, caches
+preload state by unique ID, applies 10-second default timeout, and exposes
+`GetImage`, `Preload`, `GetStatus`, `Subscribe`, and `Destroy`. CDN URLs are
+provenance only and are never assigned to Roblox image properties.
+
 `UI/ScrollContainer.new(parent, opts)`: `GetContent()`, `UpdateCanvas()`, `ScrollTo(number)`, `Destroy()`, `GetInstance()`.
 
 `UI/Navigation.new(context, parent)`:

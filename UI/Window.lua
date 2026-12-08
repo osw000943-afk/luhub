@@ -137,9 +137,10 @@ function Window.new(context)
 	self.mounted = false
 	self.contentFramesReady = false
 	self.selectedTab = nil
+	self.sidebarCollapsed = false
 	self.drag = { active = false, candidate = false, pointer = nil, position = nil }
-	self.width = 900
-	self.height = 560
+	self.width = 760
+	self.height = 500
 
 	local function track(instance)
 		if instance == nil then
@@ -181,6 +182,7 @@ function Window.new(context)
 		end
 		local scale = 1
 		local portrait = false
+		local isMobile = false
 		local mobile = context.ui and context.ui.mobile
 		if type(mobile) == "table" then
 			if type(mobile.GetScale) == "function" then
@@ -193,24 +195,30 @@ function Window.new(context)
 				local ok, value = pcall(mobile.IsPortrait, mobile)
 				portrait = ok and value == true
 			end
+			if type(mobile.IsMobile) == "function" then
+				local ok, value = pcall(mobile.IsMobile, mobile)
+				isMobile = ok and value == true
+			end
 		end
 		scale = tonumber(scale) or 1
 		if scale <= 0 then
 			scale = 1
 		end
-		self.width = math.floor((portrait and 420 or 900) * scale)
-		self.height = math.floor((portrait and 640 or 560) * scale)
+		self.width = math.floor((portrait and 420 or (isMobile and 640 or 760)) * scale)
+		self.height = math.floor((portrait and 600 or (isMobile and 420 or 500)) * scale)
 		if type(mobile) == "table" then
 			local viewportWidth = tonumber(mobile.width)
 			local viewportHeight = tonumber(mobile.height)
 			if viewportWidth and viewportWidth > 0 then
-				self.width = math.min(self.width, math.max(1, math.floor(viewportWidth - 32)))
+				local maxWidth = math.max(1, math.floor(viewportWidth - 24))
+				self.width = math.min(math.max(self.width, math.min(340, maxWidth)), maxWidth)
 			end
 			if viewportHeight and viewportHeight > 0 then
-				self.height = math.min(self.height, math.max(1, math.floor(viewportHeight - 32)))
+				local maxHeight = math.max(1, math.floor(viewportHeight - 24))
+				self.height = math.min(math.max(self.height, math.min(300, maxHeight)), maxHeight)
 			end
 		end
-		local sidebarWidth = math.floor((portrait and 150 or 200) * scale)
+		local sidebarWidth = self.sidebarCollapsed and 0 or math.floor((portrait and 124 or (isMobile and 156 or 176)) * scale)
 		local headerHeight = math.floor(56 * scale)
 		local mainHeight = self.minimized and headerHeight or self.height
 
@@ -220,8 +228,12 @@ function Window.new(context)
 			setProp(self.header:GetFrame(), "Size", udim2(1, 0, 0, headerHeight))
 		end
 		if self.sidebar then
+			setProp(self.sidebar:GetFrame(), "Visible", not self.sidebarCollapsed and not self.minimized)
 			setProp(self.sidebar:GetFrame(), "Size", udim2(0, sidebarWidth, 1, -headerHeight))
 			setProp(self.sidebar:GetFrame(), "Position", udim2(0, 0, 0, headerHeight))
+		end
+		if self.header and type(self.header.GetSidebarButton) == "function" then
+			setProp(self.header:GetSidebarButton(), "Visible", not portrait)
 		end
 		setProp(self.contentContainer, "Size", udim2(1, -sidebarWidth, 1, -headerHeight))
 		setProp(self.contentContainer, "Position", udim2(0, sidebarWidth, 0, headerHeight))
@@ -278,6 +290,29 @@ function Window.new(context)
 
 	function self:GetHeaderFrame()
 		return self.header and self.header:GetFrame() or nil
+	end
+
+	function self:SetStatus(value)
+		if self.header and type(self.header.SetStatus) == "function" then
+			return self.header:SetStatus(value)
+		end
+		return nil
+	end
+
+	function self:SetSidebarCollapsed(collapsed)
+		if self.destroyed then
+			return false
+		end
+		self.sidebarCollapsed = collapsed == true
+		if self.header and type(self.header.SetSidebarCollapsed) == "function" then
+			self.header:SetSidebarCollapsed(self.sidebarCollapsed)
+		end
+		self:UpdateLayout()
+		return self.sidebarCollapsed
+	end
+
+	function self:ToggleSidebar()
+		return self:SetSidebarCollapsed(not self.sidebarCollapsed)
 	end
 
 	function self:GetSidebarFrame()
@@ -391,9 +426,15 @@ function Window.new(context)
 		if self.destroyed then
 			return false
 		end
+		self.minimized = false
 		self.open = true
 		setProp(self.screenGui, "Enabled", true)
 		setProp(self.mainFrame, "Visible", true)
+		setProp(self.restoreButton, "Visible", false)
+		setProp(self.contentContainer, "Visible", true)
+		if self.sidebar then
+			setProp(self.sidebar:GetFrame(), "Visible", true)
+		end
 		playAnimation("FadeIn", self.mainFrame, 0.2)
 		return true
 	end
@@ -403,8 +444,11 @@ function Window.new(context)
 			return false
 		end
 		self.open = false
-		setProp(self.screenGui, "Enabled", false)
+		self.minimized = false
+		setProp(self.screenGui, "Enabled", true)
 		setProp(self.mainFrame, "Visible", false)
+		setProp(self.restoreButton, "Text", "Open Luhub")
+		setProp(self.restoreButton, "Visible", self.restoreButton ~= nil)
 		playAnimation("FadeOut", self.mainFrame, 0.2)
 		return true
 	end
@@ -418,9 +462,27 @@ function Window.new(context)
 		else
 			self.minimized = not self.minimized
 		end
-		setProp(self.contentContainer, "Visible", not self.minimized)
-		if self.sidebar then
-			setProp(self.sidebar:GetFrame(), "Visible", not self.minimized)
+		if self.minimized then
+			if self.restoreButton ~= nil then
+				setProp(self.mainFrame, "Visible", false)
+				setProp(self.restoreButton, "Text", "Luhub")
+				setProp(self.restoreButton, "Visible", true)
+			else
+				setProp(self.contentContainer, "Visible", false)
+				if self.sidebar then
+					setProp(self.sidebar:GetFrame(), "Visible", false)
+				end
+			end
+		else
+			setProp(self.mainFrame, "Visible", true)
+			setProp(self.restoreButton, "Visible", false)
+			setProp(self.contentContainer, "Visible", true)
+			if self.sidebar then
+				setProp(self.sidebar:GetFrame(), "Visible", true)
+			end
+			setProp(self.screenGui, "Enabled", true)
+			setProp(self.restoreButton, "Text", "Luhub")
+			self.open = true
 		end
 		self:UpdateLayout()
 		playAnimation(self.minimized and "FadeOut" or "FadeIn", self.mainFrame, 0.15)
@@ -474,6 +536,28 @@ function Window.new(context)
 			setProp(self.screenGui, "ZIndexBehavior", zIndexBehavior)
 		end
 	end
+	self.restoreButton = track(create("TextButton"))
+	if self.restoreButton then
+		setProp(self.restoreButton, "Name", "RestoreLuhub")
+		setProp(self.restoreButton, "Text", "Luhub")
+		setProp(self.restoreButton, "Size", udim2(0, 88, 0, 38))
+		setProp(self.restoreButton, "Position", udim2(1, -104, 1, -56))
+		setProp(self.restoreButton, "BackgroundColor3", themeColor(context, "Surface", rgb(0.1, 0.07, 0.16)))
+		setProp(self.restoreButton, "TextColor3", themeColor(context, "Text", rgb(0.95, 0.94, 0.98)))
+		setProp(self.restoreButton, "BorderSizePixel", 0)
+		setProp(self.restoreButton, "AutoButtonColor", true)
+		setProp(self.restoreButton, "Visible", false)
+		setProp(self.restoreButton, "ZIndex", 20)
+		setProp(self.restoreButton, "Parent", self.screenGui)
+		local restoreCorner = track(create("UICorner"))
+		if restoreCorner then
+			setProp(restoreCorner, "CornerRadius", udim(0, 12))
+			setProp(restoreCorner, "Parent", self.restoreButton)
+		end
+		connect(self.restoreButton.Activated, function()
+			self:Minimize(false)
+		end)
+	end
 
 	self.mainFrame = track(create("Frame"))
 	if self.mainFrame then
@@ -493,8 +577,14 @@ function Window.new(context)
 	if type(assets) ~= "table" then
 		assets = {}
 	end
-	local backgroundId = assets.background
+	local assetManager = context.ui and context.ui.assetManager
 	local useBackground = assets.useBackgroundImage ~= false
+	local backgroundId
+	if useBackground and type(assetManager) == "table" and type(assetManager.GetImage) == "function" then
+		backgroundId = assetManager:GetImage("background")
+	elseif useBackground and type(assets.background) == "string" and string.match(assets.background, "^rbxassetid://%d+$") then
+		backgroundId = assets.background
+	end
 	self.backgroundImage = track(create("ImageLabel"))
 	if self.backgroundImage then
 		setProp(self.backgroundImage, "Name", "Background")
@@ -511,7 +601,11 @@ function Window.new(context)
 			local loadedSignal = getProp(self.backgroundImage, "ImageLoaded")
 			if loadedSignal and type(loadedSignal.Connect) == "function" then
 				connect(loadedSignal, function()
-					setAssetStatus(context, "background", "loaded")
+					if type(assetManager) == "table" and type(assetManager.SetDisplayStatus) == "function" then
+						assetManager:SetDisplayStatus("background", "loaded")
+					else
+						setAssetStatus(context, "background", "loaded")
+					end
 				end)
 			end
 			local failedSignal = getProp(self.backgroundImage, "ImageFailed")
@@ -521,7 +615,11 @@ function Window.new(context)
 					setProp(self.backgroundImage, "ImageTransparency", 1)
 					setProp(self.backgroundImage, "BackgroundColor3", themeColor(context, "Background", rgb(0.04, 0.03, 0.06)))
 					setProp(self.backgroundImage, "BackgroundTransparency", 0)
-					setAssetStatus(context, "background", "failed", tostring(message or "Roblox could not load the configured image"))
+					if type(assetManager) == "table" and type(assetManager.SetDisplayStatus) == "function" then
+						assetManager:SetDisplayStatus("background", "failed", tostring(message or "Roblox could not load the configured image"))
+					else
+						setAssetStatus(context, "background", "failed", tostring(message or "Roblox could not load the configured image"))
+					end
 					local logger = context.logger
 					if type(logger) == "table" and type(logger.Warn) == "function" then
 						logger:Warn("background asset failed to load; using themed fallback", { asset = "background", detail = tostring(message) })
@@ -533,7 +631,12 @@ function Window.new(context)
 			setProp(self.backgroundImage, "ImageTransparency", 1)
 			setProp(self.backgroundImage, "BackgroundColor3", themeColor(context, "Background", rgb(0.04, 0.03, 0.06)))
 			setProp(self.backgroundImage, "BackgroundTransparency", 0)
-			setAssetStatus(context, "background", useBackground and "unconfigured" or "disabled")
+			if useBackground and type(assetManager) == "table" and type(assetManager.GetStatus) == "function" then
+				local status = assetManager:GetStatus("background")
+				setAssetStatus(context, "background", status.status, status.detail)
+			else
+				setAssetStatus(context, "background", useBackground and "unconfigured" or "disabled")
+			end
 		end
 	elseif useBackground and type(backgroundId) == "string" and backgroundId ~= "" then
 		setAssetStatus(context, "background", "fallback", "ImageLabel could not be created")
@@ -568,6 +671,9 @@ function Window.new(context)
 		setProp(self.header:GetFrame(), "ZIndex", 4)
 		self.header:OnMinimize(function()
 			self:Minimize()
+		end)
+		self.header:OnSidebarToggle(function()
+			self:ToggleSidebar()
 		end)
 		self.header:OnClose(function()
 			self:Close()

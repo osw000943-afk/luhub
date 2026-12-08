@@ -12,16 +12,11 @@ are PNG, 8-bit RGB, non-interlaced.
 
 | Key | Local path | Recorded source URL | Bytes | Dimensions | SHA-256 |
 | --- | --- | --- | --- | --- | --- |
-| `menu` | `Assets/Images/menu.png` | `https://cdn.phototourl.com/anon/2026-12-07-27257b8b-...png` | 1820329 | 1254 x 1254 | `f1e1cd1f8f8bd4e9bacd0fe6e63f085a8a6b8e316eb29e3b3b1c796923249a0e` |
-| `background` | `Assets/Images/background.png` | `https://cdn.phototourl.com/anon/2026-12-07-d7e57bba-...png` | 1647993 | 1672 x 941 | `17ca403c3b5a3473c6ff18995fb7d1944d8ddf7431aefc81bddb67575737a74d` |
+| `menu` | `Assets/Images/menu.png` | `https://cdn.phototourl.com/anon/2026-12-07-27257b8b-09d8-479c-9831-1067e5a32c66.png` | 1820329 | 1254 x 1254 | `f1e1cd1f8f8bd4e9bacd0fe6e63f085a8a6b8e316eb29e3b3b1c796923249a0e` |
+| `background` | `Assets/Images/background.png` | `https://cdn.phototourl.com/anon/2026-12-07-d7e57bba-0911-4a32-a88f-003ec89178d2.png` | 1647993 | 1672 x 941 | `17ca403c3b5a3473c6ff18995fb7d1944d8ddf7431aefc81bddb67575737a74d` |
 
-The URLs above are recorded exactly as they appear in `AUDIT.md`. That audit
-truncated the object key with `...`; the complete original URL was not preserved
-in the repository and is not present in the PNG metadata (no `tEXt`, `iTXt`,
-`zTXt` or `eXIf` chunks). The full URL must be recovered from the original source
-before it is used again. Do not guess or reconstruct the missing portion. The
-byte counts, dimensions and hashes are locally verifiable and are the reliable
-identifiers for these two files.
+The source URLs are retained as provenance and are not assigned to Roblox image
+properties. The byte counts, dimensions and hashes identify the supplied files.
 
 ## Roblox import
 
@@ -33,7 +28,9 @@ A local PNG is not usable by the runtime. The import flow is:
 3. Copy each ID into configuration: `assets.menu` for the menu/logo image and
    `assets.background` for the background image. Use the `rbxassetid://<id>`
    form as the value, matching `Defaults.Values.assets`.
-4. Leave `assets.useMenuImage` and `assets.useBackgroundImage` enabled to render
+4. `UI/AssetManager.lua` validates these references and never passes the source
+   CDN URLs to Roblox UI properties.
+5. Leave `assets.useMenuImage` and `assets.useBackgroundImage` enabled to render
    the images; set either to `false` to force the solid-colour fallback.
    `assets.backgroundOverlay` controls the dim overlay applied over the
    background so text stays readable.
@@ -42,18 +39,16 @@ The runtime never embeds a hard-coded asset ID. The CDN URL is only provenance
 for the original files; it is never assigned to an `ImageLabel.Image` property.
 `Assets/ASSET_MANIFEST.md` is documentation only and is not required at runtime.
 
-## Caching and preload plan
+## Caching and preload
 
 - `assets.preload` (default `true`) enables eager preloading at startup.
-- When enabled, pass the configured `assets.menu` and `assets.background` IDs
-  to `ContentProvider:PreloadAsync` in a protected call before the window is
-  shown. Skip blank IDs and skip values that are not `rbxassetid://` IDs.
-- Cache the resolved IDs and the preload result in memory for the session.
-  Re-resolve only when `ConfigManager` fires `ConfigChanged` for an `assets.*`
-  path, so changing an ID in settings takes effect without a restart.
-- Preloading is best-effort: a failed or timed-out preload must not block UI
-  construction or startup. Record the failure through `context.errors` and let
-  the image load normally on demand.
+- `UI/AssetManager.lua` performs non-blocking preloading when `assets.preload`
+  is enabled. It validates configured IDs, caches each unique ID for the session,
+  and does not issue duplicate preload requests.
+- Preloading has a 10-second timeout. Failure or timeout leaves the themed UI
+  fallback available and does not block construction or startup.
+- Roblox engine preloading cannot be cancelled. A late result after timeout is
+  ignored and does not overwrite the timeout status.
 
 ## Fallback behaviour
 

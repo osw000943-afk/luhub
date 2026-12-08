@@ -267,7 +267,23 @@ function Bootstrap.new(options)
 			context.signals.Shutdown:Fire()
 		end
 		if context.cleanup then
-			context.cleanup:CleanupAll()
+			local cleanupOk, _, cleanupFailures = pcall(context.cleanup.CleanupAll, context.cleanup)
+			if not cleanupOk then
+				local message = "resource CleanupAll failed during shutdown: " .. tostring(_)
+				table.insert(shutdownErrors, message)
+				context.logger:Error(message, { stage = "Destroy", operation = "CleanupManager:CleanupAll()" })
+			elseif type(cleanupFailures) == "table" and #cleanupFailures > 0 then
+				for _, failure in ipairs(cleanupFailures) do
+					local message = string.format(
+						"resource cleanup failed during shutdown (%s/%s): %s",
+						tostring(failure.module or "unknown module"),
+						tostring(failure.kind or "resource"),
+						tostring(failure.message or "cleanup failed")
+					)
+					table.insert(shutdownErrors, message)
+					context.logger:Error(message, { stage = "Destroy", operation = "CleanupManager:CleanupAll()", failure = failure })
+				end
+			end
 		end
 		if context.events then
 			context.events:DisconnectAll()

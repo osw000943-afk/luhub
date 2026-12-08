@@ -1,7 +1,8 @@
-# Luhub Blox Fruits v6.0 — Premium Modular Overhaul
+# Luhub
 
-A premium, multi-file modular UI framework for Roblox experiences, built with
-Luau and compatible with Rojo, Selene, and StyLua.
+A modular Luau application for Roblox experiences, compatible with Rojo, Selene,
+and StyLua. Game-reference catalog entries are community-concept data unless a
+record explicitly identifies an authoritative source; they are not live game data.
 
 ## Project Structure
 
@@ -42,7 +43,8 @@ Luhub/
 │   ├── Toast.lua            # Notification toast
 │   ├── LoadingScreen.lua    # Loading screen
 │   ├── ScrollContainer.lua  # Scrollable content area
-│   ├── ThemeManager.lua     # 4 premium themes (Purple Premium, Midnight, Cyber Blue, Crimson)
+│   ├── ThemeManager.lua     # Theme definitions and persistence
+│   ├── AssetManager.lua     # Validated asset IDs, preload cache, and diagnostics
 │   ├── AnimationManager.lua # Tween-based animations
 │   └── MobileAdapter.lua    # Mobile layout detection and adaptation
 │
@@ -74,13 +76,14 @@ Luhub/
 │   └── SkillData.lua
 │
 ├── Assets/
-│   ├── Images/menu.png      # Main menu / logo (official asset)
-│   ├── Images/background.png # Window background (official asset)
+│   ├── Images/menu.png      # Supplied menu/logo image
+│   ├── Images/background.png # Supplied window background
 │   ├── Icons/               # UI icons (to be added)
 │   └── ASSET_MANIFEST.md    # Asset documentation
 │
 ├── Tests/                   # Unit tests
 │   ├── ConfigTests.lua
+│   ├── AssetTests.lua
 │   ├── ModuleTests.lua
 │   ├── DataTests.lua
 │   ├── UITests.lua
@@ -94,8 +97,8 @@ Luhub/
 ## Features
 
 - **Modular architecture**: Every module supports `Init`, `Enable`, `Disable`, `Destroy`, `GetStatus`
-- **Premium UI**: Dark purple/neon violet glassmorphism design
-- **4 themes**: Purple Premium, Midnight, Cyber Blue, Crimson
+- **UI**: Dark purple/violet theme with compact responsive window
+- **Themes**: Purple Premium, Midnight, Cyber Blue, Crimson
 - **16 navigation tabs**: Dashboard, Home, Farm, Quest, Sea, PvP, Skills, Weapons, Fruits, Visuals, Performance, Movement, Server, Profiles, Settings, Diagnostics
 - **Mobile-first**: Responsive layout, touch-friendly controls, portrait/landscape support
 - **Database-driven**: Quest, NPC, enemy, weapon, fruit, and sea data separated from logic

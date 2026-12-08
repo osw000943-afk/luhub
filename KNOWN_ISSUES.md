@@ -23,9 +23,13 @@ facts. These records must not be presented as confirmed game data.
 
 ## Assets and optional runtime data
 
-- Local PNG assets are not published Roblox asset IDs. A deployment must publish
+- The local menu and background PNG assets are not published Roblox asset IDs.
+  A deployment must publish
   and configure permitted assets; otherwise the application uses its text/theme
   fallback.
+- Asset preloading requires `ContentProvider:PreloadAsync` and `task.spawn` /
+  `task.delay` in a Roblox runtime. Without them, diagnostics report the
+  unsupported state while the UI remains usable.
 - Player details, ping, FPS, and memory may be unavailable depending on Roblox
   client APIs and platform support. Unavailable measurements are not simulated.
 - Mobile and portrait layouts have not been verified on device.

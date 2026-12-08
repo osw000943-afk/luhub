@@ -27,6 +27,16 @@ local theme = ThemeManager.new({})
 check(#theme:GetThemes() == 4, "theme registry")
 check(theme:SetTheme("Midnight"), "theme selection")
 check(not theme:SetTheme("unknown"), "reject unknown theme")
+local failingTheme = ThemeManager.new({
+	config = {
+		Get = function() return "Purple Premium" end,
+		Set = function() return false, "storage unavailable" end,
+	},
+})
+local themeChanged, themeError = failingTheme:SetTheme("Midnight")
+check(not themeChanged and themeError == "storage unavailable", "report theme persistence failure")
+check(failingTheme.theme == "Purple Premium", "retain active theme after persistence failure")
+failingTheme:Destroy()
 
 local screen = Instance.new("ScreenGui")
 screen.Parent = playerGui
@@ -77,6 +87,16 @@ context.ui.window = Window.new(context)
 local window = context.ui.window
 check(window:Mount(playerGui), "Window mounts into PlayerGui")
 check(window:GetScreenGui().Parent == playerGui, "mounted ScreenGui parent")
+check(window.width <= 760 and window.height <= 500, "window uses compact bounded desktop dimensions")
+check(window:SetStatus("Ready") == "Ready", "header exposes application status")
+check(window:Minimize(true), "window can minimize")
+check(window.restoreButton.Visible and not window.mainFrame.Visible, "minimize reduces window to a floating restore button")
+check(not window:Minimize(false) and not window.restoreButton.Visible and window.mainFrame.Visible, "floating button state restores window")
+check(window:ToggleSidebar(), "sidebar collapses")
+check(not window.sidebar:GetFrame().Visible, "collapsed sidebar is hidden")
+check(not window:ToggleSidebar() and window.sidebar:GetFrame().Visible, "sidebar can be restored")
+check(window:Close() and not window.mainFrame.Visible and window.restoreButton.Visible, "close hides the window but keeps a restore control")
+check(window:Open() and window.mainFrame.Visible and not window.restoreButton.Visible, "window can reopen after close")
 check(window:PrepareContentFrames(Navigation.TabIds), "prepare all navigation frames before module startup")
 check(window:GetContentFrames() ~= nil and context.ui.window:GetContentFrames() == window:GetContentFrames(), "single Window-owned frame registry")
 for _, tabId in ipairs(Navigation.TabIds) do

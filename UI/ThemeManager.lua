@@ -2,16 +2,16 @@ local ThemeManager = {}
 
 local THEMES = {
 	["Purple Premium"] = {
-		Background = "#0A0810",
-		Surface = "#191329",
-		SecondarySurface = "#251B38",
-		Accent = "#8C50E6",
-		AccentHighlight = "#AA70FF",
-		Text = "#F2F0FA",
-		SecondaryText = "#9690AA",
+		Background = "#0B0912",
+		Surface = "#171222",
+		SecondarySurface = "#211932",
+		Accent = "#9B5CFF",
+		AccentHighlight = "#B17AFF",
+		Text = "#F5F0FF",
+		SecondaryText = "#A79CB8",
 		Success = "#50DC78",
 		Error = "#F03C50",
-		Border = "#3A2E5C",
+		Border = "#342944",
 	},
 	Midnight = {
 		Background = "#070A12",
@@ -144,10 +144,15 @@ function ThemeManager.new(context)
 		if self.destroyed or type(name) ~= "string" or not THEMES[name] then
 			return false
 		end
-		self.theme = name
 		if type(config) == "table" and type(config.Set) == "function" then
-			pcall(config.Set, config, "ui.theme", name)
+			local ok, result, detail = pcall(config.Set, config, "ui.theme", name)
+			if not ok then
+				return false, tostring(result)
+			elseif result == false then
+				return false, tostring(detail or "could not save theme preference")
+			end
 		end
+		self.theme = name
 		local theme = self:GetTheme(name)
 		for index = #self.listeners, 1, -1 do
 			local entry = self.listeners[index]

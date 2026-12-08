@@ -92,6 +92,7 @@ __registerNode("Modules/Skills/init.lua")
 __registerNode("Modules/Visuals/init.lua")
 __registerNode("Modules/Weapons/init.lua")
 __registerNode("UI/AnimationManager.lua")
+__registerNode("UI/AssetManager.lua")
 __registerNode("UI/Components.lua")
 __registerNode("UI/LoadingScreen.lua")
 __registerNode("UI/MobileAdapter.lua")
@@ -246,31 +247,55 @@ function CleanupManager.new(options)
 	function self:CleanupModule(moduleName)
 		local bucket = self.entries[moduleName]
 		if not bucket then
-			return 0
+			return 0, {}
 		end
-		self.entries[moduleName] = nil
 		local removed = 0
+		local failures = {}
+		local remaining = {}
 		for index = #bucket, 1, -1 do
 			local entry = bucket[index]
 			if entry.active then
-				entry.active = false
 				local ok, err = pcall(entry.cleanup)
-				if not ok then
+				if ok then
+					entry.active = false
+					removed += 1
+					self.count = math.max(0, self.count - 1)
+				else
+					table.insert(remaining, entry)
+					local failure = {
+						kind = entry.kind,
+						message = tostring(err),
+					}
+					table.insert(failures, failure)
 					log("Warn", string.format("cleanup failed for %s (%s): %s", moduleName, entry.kind, tostring(err)))
 				end
-				removed += 1
-				self.count = math.max(0, self.count - 1)
 			end
 		end
-		return removed
+		if #remaining > 0 then
+			local ordered = {}
+			for index = #remaining, 1, -1 do
+				table.insert(ordered, remaining[index])
+			end
+			self.entries[moduleName] = ordered
+		else
+			self.entries[moduleName] = nil
+		end
+		return removed, failures
 	end
 
 	function self:CleanupAll()
 		local removed = 0
-		for moduleName in pairs(self.entries) do
-			removed += self:CleanupModule(moduleName)
+		local failures = {}
+		local modules = self:GetModules()
+		for _, moduleName in ipairs(modules) do
+			local count, moduleFailures = self:CleanupModule(moduleName)
+			removed += count
+			for _, failure in ipairs(moduleFailures) do
+				failure.module = moduleName
+				table.insert(failures, failure)
+			end
 		end
-		return removed
+		return removed, failures
 	end
 
 	function self:Count(moduleName)
@@ -1730,6 +1755,35 @@ function ModuleManager.new(options)
 		return true
 	end
 
+	function self:Retry(name, context)
+		local record = self.modules[name]
+		if not record then
+			return false, "module not registered: " .. tostring(name)
+		end
+		if record.status ~= "error" then
+			return false, "module is not in error state: " .. tostring(record.status)
+		end
+		if record.destroyed or record.status == "destroyed" then
+			return false, "module was destroyed: " .. name
+		end
+		record.status = "registered"
+		record.error = nil
+		record.failure = nil
+		record.initialised = false
+		record.initAt = nil
+		record.enabledAt = nil
+		log("Info", "retrying module " .. name)
+		local initialised, initError = self:Init(name, context or self.context)
+		if not initialised then
+			return false, initError
+		end
+		local enabled, enableError = self:Enable(name)
+		if not enabled then
+			return false, enableError
+		end
+		return true
+	end
+
 	function self:Disable(name)
 		local record = self.modules[name]
 		if not record then
@@ -1772,27 +1826,37 @@ function ModuleManager.new(options)
 			priorError = record.error
 		end
 		local ok, result, detail = pcall(record.instance.Destroy, record.instance)
+		local cleanupFailure = nil
 		if self.cleanup then
 			if type(self.cleanup.CleanupModule) == "function" then
-				local cleanupOk, cleanupErr = pcall(self.cleanup.CleanupModule, self.cleanup, name)
+				local cleanupOk, _, cleanupFailures = pcall(self.cleanup.CleanupModule, self.cleanup, name)
 				if not cleanupOk then
-					log("Warn", string.format("module %s cleanup failed at CleanupModule: %s", name, tostring(cleanupErr)), { module = name, stage = "Destroy", operation = "CleanupModule" })
+					cleanupFailure = tostring(_)
+				elseif type(cleanupFailures) == "table" and #cleanupFailures > 0 then
+					local messages = {}
+					for _, failure in ipairs(cleanupFailures) do
+						table.insert(messages, tostring(failure.kind or "resource") .. ": " .. tostring(failure.message or "cleanup failed"))
+					end
+					cleanupFailure = table.concat(messages, "; ")
 				end
 			end
 		end
 		if self.events and type(self.events.ModuleDestroyed) == "table" then
 			pcall(self.events.ModuleDestroyed.Fire, self.events.ModuleDestroyed, name)
 		end
-		record.destroyed = ok and result ~= false
-		if not ok or result == false then
+		record.destroyed = ok and result ~= false and cleanupFailure == nil
+		if not ok or result == false or cleanupFailure ~= nil then
 			local err = not ok and result or (detail or "Destroy returned false")
+			if cleanupFailure ~= nil then
+				err = "tracked cleanup failed: " .. cleanupFailure
+			end
 			record.destroyed = false
 			if priorError ~= nil then
 				record.status = "error"
 				record.error = priorError
 				record.failure.cleanupFailure = {
 					stage = "Destroy",
-					operation = "module.Destroy()",
+					operation = cleanupFailure ~= nil and "CleanupManager:CleanupModule()" or "module.Destroy()",
 					message = tostring(err),
 					traceback = traceback(err),
 					recovery = "cleanup remains incomplete",
@@ -1801,7 +1865,14 @@ function ModuleManager.new(options)
 				log("Error", string.format("module %s Destroy cleanup failed after %s failure: %s", name, record.failure.stage, tostring(err)), record.failure)
 				return false, tostring(err)
 			end
-			return fail(record, "Destroy", "module.Destroy()", err, nil, not ok and result or nil)
+			return fail(
+				record,
+				"Destroy",
+				cleanupFailure ~= nil and "CleanupManager:CleanupModule()" or "module.Destroy()",
+				err,
+				nil,
+				not ok and result or nil
+			)
 		end
 		if priorError ~= nil then
 			record.status = "error"
@@ -2603,7 +2674,23 @@ function Bootstrap.new(options)
 			context.signals.Shutdown:Fire()
 		end
 		if context.cleanup then
-			context.cleanup:CleanupAll()
+			local cleanupOk, _, cleanupFailures = pcall(context.cleanup.CleanupAll, context.cleanup)
+			if not cleanupOk then
+				local message = "resource CleanupAll failed during shutdown: " .. tostring(_)
+				table.insert(shutdownErrors, message)
+				context.logger:Error(message, { stage = "Destroy", operation = "CleanupManager:CleanupAll()" })
+			elseif type(cleanupFailures) == "table" and #cleanupFailures > 0 then
+				for _, failure in ipairs(cleanupFailures) do
+					local message = string.format(
+						"resource cleanup failed during shutdown (%s/%s): %s",
+						tostring(failure.module or "unknown module"),
+						tostring(failure.kind or "resource"),
+						tostring(failure.message or "cleanup failed")
+					)
+					table.insert(shutdownErrors, message)
+					context.logger:Error(message, { stage = "Destroy", operation = "CleanupManager:CleanupAll()", failure = failure })
+				end
+			end
 		end
 		if context.events then
 			context.events:DisconnectAll()
@@ -6371,6 +6458,7 @@ function DiagnosticsModule.new(context)
 	local components = type(ui) == "table" and ui.components or nil
 	local detailLabel = nil
 	local exportBox = nil
+	local levelFilter = "ALL"
 
 	local function buildReport()
 		local lines = {
@@ -6438,6 +6526,19 @@ function DiagnosticsModule.new(context)
 			local entry = errors[index]
 			table.insert(lines, string.format("%s: %s", tostring(entry.module or "unknown"), tostring(entry.message or "unknown error")))
 		end
+		local history = type(context.logger) == "table" and call(context.logger, "GetHistory") or {}
+		table.insert(lines, "Log history:")
+		for _, entry in ipairs(history or {}) do
+			if levelFilter == "ALL" or tostring(entry.level) == levelFilter then
+				table.insert(lines, string.format(
+					"%s | %s | %s | %s",
+					tostring(entry.timestamp or ""),
+					tostring(entry.level or ""),
+					tostring(entry.module or ""),
+					tostring(entry.message or "")
+				))
+			end
+		end
 		return table.concat(lines, "\n")
 	end
 
@@ -6469,6 +6570,22 @@ function DiagnosticsModule.new(context)
 			call(exportBox, "SetText", self.exportText)
 		end
 		return self.exportText
+	end
+
+	local function clearLogs()
+		if type(context.logger) == "table" and type(context.logger.Clear) == "function" then
+			pcall(context.logger.Clear, context.logger)
+		end
+		if type(context.errors) == "table" and type(context.errors.Clear) == "function" then
+			pcall(context.errors.Clear, context.errors)
+		end
+		self.history = {}
+		self.exportText = ""
+		if exportBox ~= nil then
+			call(exportBox, "SetText", "")
+		end
+		refreshReport()
+		return true
 	end
 
 	local function getContentFrame(tabId)
@@ -6560,6 +6677,31 @@ function DiagnosticsModule.new(context)
 				call(exportButton, "SetCallback", exportLogs)
 				self.uiObjects.exportButton = exportButton
 			end
+			local clearOk, clearButton = pcall(components.Button, components, self.contentFrame, {
+				text = "Clear log history",
+				position = udim2(0, 404, 0, 326),
+				size = udim2(0, 170, 0, 36),
+			})
+			if clearOk and clearButton ~= nil then
+				call(clearButton, "SetCallback", clearLogs)
+				self.uiObjects.clearButton = clearButton
+			end
+		end
+		if components ~= nil and type(components.Dropdown) == "function" then
+			local ok, dropdown = pcall(components.Dropdown, components, self.contentFrame, {
+				label = "Log level",
+				items = { "ALL", "INFO", "WARN", "ERROR", "DEBUG", "CRITICAL" },
+				value = levelFilter,
+				position = udim2(1, -190, 0, 326),
+				size = udim2(0, 182, 0, 36),
+				onChange = function(value)
+					levelFilter = tostring(value or "ALL")
+					refreshReport()
+				end,
+			})
+			if ok and dropdown ~= nil then
+				self.uiObjects.levelFilter = dropdown
+			end
 		end
 		if components ~= nil and type(components.TextBox) == "function" then
 			local ok, box = pcall(components.TextBox, components, self.contentFrame, {
@@ -6647,6 +6789,7 @@ function DiagnosticsModule.new(context)
 			destroyed = self.destroyed,
 			historyCount = #self.history,
 			exportAvailable = context.logger ~= nil and context.errors ~= nil,
+			levelFilter = levelFilter,
 			assetStatus = ui and ui.assetStatus or {},
 		}
 	end
@@ -7517,16 +7660,16 @@ local ThemeManager = {}
 
 local THEMES = {
 	["Purple Premium"] = {
-		Background = "#0A0810",
-		Surface = "#191329",
-		SecondarySurface = "#251B38",
-		Accent = "#8C50E6",
-		AccentHighlight = "#AA70FF",
-		Text = "#F2F0FA",
-		SecondaryText = "#9690AA",
+		Background = "#0B0912",
+		Surface = "#171222",
+		SecondarySurface = "#211932",
+		Accent = "#9B5CFF",
+		AccentHighlight = "#B17AFF",
+		Text = "#F5F0FF",
+		SecondaryText = "#A79CB8",
 		Success = "#50DC78",
 		Error = "#F03C50",
-		Border = "#3A2E5C",
+		Border = "#342944",
 	},
 	Midnight = {
 		Background = "#070A12",
@@ -7659,10 +7802,15 @@ function ThemeManager.new(context)
 		if self.destroyed or type(name) ~= "string" or not THEMES[name] then
 			return false
 		end
-		self.theme = name
 		if type(config) == "table" and type(config.Set) == "function" then
-			pcall(config.Set, config, "ui.theme", name)
+			local ok, result, detail = pcall(config.Set, config, "ui.theme", name)
+			if not ok then
+				return false, tostring(result)
+			elseif result == false then
+				return false, tostring(detail or "could not save theme preference")
+			end
 		end
+		self.theme = name
 		local theme = self:GetTheme(name)
 		for index = #self.listeners, 1, -1 do
 			local entry = self.listeners[index]
@@ -17647,12 +17795,19 @@ function ThemeSettings.new(first, second)
 		end
 		local theme = ui and ui.theme
 		if hasMethod(theme, "SetTheme") then
-			local ok, err = pcall(theme.SetTheme, theme, name)
+			local ok, applied, detail = pcall(theme.SetTheme, theme, name)
 			if not ok then
-				return false, tostring(err)
+				return false, tostring(applied)
+			elseif applied == false then
+				return false, tostring(detail or "theme could not be persisted")
 			end
+			self:Refresh()
+			return true, name
 		end
-		configSet(config, "ui.theme", name)
+		local saved, saveError = configSet(config, "ui.theme", name)
+		if not saved then
+			return false, saveError
+		end
 		self:Refresh()
 		return true, name
 	end
@@ -19658,6 +19813,273 @@ return AnimationManager
 
 end
 
+-- Source: UI/AssetManager.lua
+__factories["UI/AssetManager.lua"] = function()
+	local script = __nodes["UI/AssetManager.lua"]
+	local require = __bundleRequire
+local AssetManager = {}
+
+local ASSETS = {
+	menu = {
+		source = "https://cdn.phototourl.com/anon/2026-12-07-27257b8b-09d8-479c-9831-1067e5a32c66.png",
+		path = "Assets/Images/menu.png",
+		configPath = "assets.menu",
+	},
+	background = {
+		source = "https://cdn.phototourl.com/anon/2026-12-07-d7e57bba-0911-4a32-a88f-003ec89178d2.png",
+		path = "Assets/Images/background.png",
+		configPath = "assets.background",
+	},
+}
+
+local function validAssetId(value)
+	return type(value) == "string" and string.match(value, "^rbxassetid://%d+$") ~= nil
+end
+
+local function validSourceUrl(value)
+	return type(value) == "string"
+		and string.match(value, "^https://cdn%.phototourl%.com/anon/[A-Za-z0-9%-]+%.png$") ~= nil
+end
+
+local function hasMethod(value, name)
+	if value == nil then
+		return false
+	end
+	local ok, method = pcall(function()
+		return value[name]
+	end)
+	return ok and type(method) == "function"
+end
+
+local function configGet(config, path)
+	if type(config) ~= "table" or type(config.Get) ~= "function" then
+		return nil
+	end
+	local ok, value = pcall(config.Get, config, path)
+	if ok then
+		return value
+	end
+	return nil
+end
+
+function AssetManager.new(context, options)
+	context = context or {}
+	options = options or {}
+	local self = {}
+	self.context = context
+	self.config = context.config
+	self.provider = options.provider or (context.services and context.services.ContentProvider)
+	self.timeout = math.max(0.1, tonumber(options.timeout) or 10)
+	self.spawn = options.spawn or (type(task) == "table" and task.spawn)
+	self.delay = options.delay or (type(task) == "table" and task.delay)
+	self.preloadEnabled = configGet(self.config, "assets.preload") ~= false
+	self.status = {}
+	self.cache = {}
+	self.listeners = {}
+	self.destroyed = false
+
+	local ui = context.ui
+	if type(ui) == "table" then
+		ui.assetStatus = self.status
+	end
+
+	local function publish(key, state, detail, assetId)
+		if self.destroyed or type(key) ~= "string" then
+			return
+		end
+		local record = {
+			key = key,
+			status = state,
+			detail = detail,
+			assetId = assetId,
+		}
+		self.status[key] = record
+		for index = #self.listeners, 1, -1 do
+			local listener = self.listeners[index]
+			if listener.active then
+				pcall(listener.callback, key, record)
+			end
+		end
+	end
+
+	local function resolve(key)
+		local definition = ASSETS[key]
+		if not definition then
+			return nil, "unknown asset key: " .. tostring(key)
+		end
+		local assetId = configGet(self.config, definition.configPath)
+		if assetId == nil or assetId == "" then
+			return nil, "Import " .. definition.path .. " in Roblox Studio and set " .. definition.configPath .. " to its rbxassetid:// ID."
+		end
+		if not validAssetId(assetId) then
+			return nil, definition.configPath .. " must be an rbxassetid://<digits> value; arbitrary URLs are unsupported by Roblox Image properties."
+		end
+		return assetId
+	end
+
+	function self:GetImage(key)
+		if self.destroyed then
+			return nil, "asset manager has been destroyed"
+		end
+		local assetId, err = resolve(key)
+		if not assetId then
+			publish(key, err and string.find(err, "unknown asset key", 1, true) and "error" or "unconfigured", err)
+			return nil, err
+		end
+		local cached = self.cache[assetId]
+		local state = cached and cached.status or "configured"
+		publish(key, state, cached and cached.detail or nil, assetId)
+		if self.preloadEnabled then
+			self:Preload(key)
+		end
+		return assetId
+	end
+
+	function self:Preload(key)
+		if self.destroyed then
+			return false, "asset manager has been destroyed"
+		end
+		local assetId, err = resolve(key)
+		if not assetId then
+			publish(key, err and string.find(err, "unknown asset key", 1, true) and "error" or "unconfigured", err)
+			return false, err
+		end
+
+		local cached = self.cache[assetId]
+		if cached then
+			publish(key, cached.status, cached.detail, assetId)
+			return cached.status == "loaded" or cached.status == "loading" or cached.status == "configured", cached.detail
+		end
+
+		if not hasMethod(self.provider, "PreloadAsync") then
+			self.cache[assetId] = { status = "unsupported", detail = "ContentProvider:PreloadAsync is unavailable" }
+			publish(key, "unsupported", self.cache[assetId].detail, assetId)
+			return false, self.cache[assetId].detail
+		end
+		if type(self.spawn) ~= "function" or type(self.delay) ~= "function" then
+			self.cache[assetId] = { status = "unsupported", detail = "task.spawn and task.delay are required for non-blocking preload timeout" }
+			publish(key, "unsupported", self.cache[assetId].detail, assetId)
+			return false, self.cache[assetId].detail
+		end
+
+		local entry = {
+			status = "loading",
+			detail = nil,
+			expired = false,
+		}
+		self.cache[assetId] = entry
+		publish(key, entry.status, nil, assetId)
+
+		self.delay(self.timeout, function()
+			if not self.destroyed and entry.status == "loading" then
+				entry.expired = true
+				entry.status = "timed_out"
+				entry.detail = string.format("Asset preload exceeded %.1f seconds; UI fallback remains available", self.timeout)
+				publish(key, entry.status, entry.detail, assetId)
+			end
+		end)
+		self.spawn(function()
+			local fetchFailure = nil
+			local ok, preloadError = pcall(function()
+				self.provider:PreloadAsync({ assetId }, function(_, fetchStatus)
+					local statusText = tostring(fetchStatus)
+					if not string.find(string.lower(statusText), "success", 1, true) then
+						fetchFailure = statusText
+					end
+				end)
+			end)
+			if self.destroyed or entry.expired then
+				return
+			end
+			if ok and fetchFailure == nil then
+				entry.status = "loaded"
+				entry.detail = nil
+			else
+				entry.status = "failed"
+				entry.detail = fetchFailure and ("Asset fetch status: " .. fetchFailure) or tostring(preloadError)
+			end
+			publish(key, entry.status, entry.detail, assetId)
+		end)
+		return true
+	end
+
+	function self:SetDisplayStatus(key, state, detail)
+		if not ASSETS[key] then
+			return false, "unknown asset key: " .. tostring(key)
+		end
+		local assetId = resolve(key)
+		if not assetId then
+			return false, "asset is not configured with a valid Roblox asset ID"
+		end
+		local cached = self.cache[assetId]
+		if cached then
+			cached.status = state
+			cached.detail = detail
+		end
+		publish(key, state, detail, assetId)
+		return true
+	end
+
+	function self:GetStatus(key)
+		local record = self.status[key]
+		if record then
+			return table.clone(record)
+		end
+		return { key = key, status = "unresolved", detail = nil }
+	end
+
+	function self:GetAllStatus()
+		return table.clone(self.status)
+	end
+
+	function self:GetDefinition(key)
+		local definition = ASSETS[key]
+		return definition and table.clone(definition) or nil
+	end
+
+	function self:Subscribe(callback)
+		if type(callback) ~= "function" then
+			return nil, "callback is required"
+		end
+		local entry = { callback = callback, active = true }
+		table.insert(self.listeners, entry)
+		return {
+			Disconnect = function()
+				entry.active = false
+				for index, listener in ipairs(self.listeners) do
+					if listener == entry then
+						table.remove(self.listeners, index)
+						break
+					end
+				end
+			end,
+		}
+	end
+
+	function self:Destroy()
+		if self.destroyed then
+			return true
+		end
+		self.destroyed = true
+		self.listeners = {}
+		self.cache = {}
+		self.context = nil
+		self.config = nil
+		self.provider = nil
+		return true
+	end
+
+	return self
+end
+
+AssetManager.Assets = ASSETS
+AssetManager.IsValidAssetId = validAssetId
+AssetManager.IsValidSourceUrl = validSourceUrl
+
+return AssetManager
+
+end
+
 -- Source: UI/Components.lua
 __factories["UI/Components.lua"] = function()
 	local script = __nodes["UI/Components.lua"]
@@ -21357,6 +21779,7 @@ function Sidebar.new(window, context)
 			setProp(item.button, "BackgroundColor3", themeColor(context, "SecondarySurface", rgb(0.15, 0.11, 0.22)))
 			setProp(item.button, "TextColor3", themeColor(context, "Text", rgb(0.95, 0.94, 0.98)))
 			setProp(item.button, "BorderSizePixel", 0)
+			setProp(item.button, "AutoButtonColor", true)
 			setProp(item.button, "Font", font("Gotham"))
 			local okAlignment, leftAlignment = pcall(function()
 				return Enum.TextXAlignment.Left
@@ -21365,6 +21788,11 @@ function Sidebar.new(window, context)
 				setProp(item.button, "TextXAlignment", leftAlignment)
 			end
 			setProp(item.button, "Parent", self.frame)
+			local buttonCorner = track(create("UICorner"))
+			if buttonCorner then
+				setProp(buttonCorner, "CornerRadius", udim(0, 8))
+				setProp(buttonCorner, "Parent", item.button)
+			end
 			item.indicator = track(create("Frame"))
 			if item.indicator then
 				setProp(item.indicator, "Name", "Indicator")
@@ -21398,8 +21826,15 @@ function Sidebar.new(window, context)
 		end
 
 		function item:SetActive(active)
+			local isActive = active == true
 			if item.indicator then
-				setProp(item.indicator, "Visible", active == true)
+				setProp(item.indicator, "Visible", isActive)
+			end
+			if item.button then
+				setProp(item.button, "BackgroundColor3", isActive
+					and themeColor(context, "Accent", rgb(0.55, 0.31, 0.9))
+					or themeColor(context, "SecondarySurface", rgb(0.15, 0.11, 0.22)))
+				setProp(item.button, "BackgroundTransparency", isActive and 0.2 or 0)
 			end
 			return item
 		end
@@ -21408,6 +21843,8 @@ function Sidebar.new(window, context)
 			item.enabled = enabled ~= false
 			if item.button then
 				setProp(item.button, "Active", item.enabled)
+				setProp(item.button, "AutoButtonColor", item.enabled)
+				setProp(item.button, "TextTransparency", item.enabled and 0 or 0.4)
 			end
 			return item
 		end
@@ -22196,6 +22633,7 @@ function Header.new(window, context)
 	self.window = window
 	self.context = context
 	self.minimizeCallbacks = {}
+	self.sidebarCallbacks = {}
 	self.closeCallbacks = {}
 	self.connections = {}
 	self.destroyed = false
@@ -22233,9 +22671,15 @@ function Header.new(window, context)
 	if type(assets) ~= "table" then
 		assets = {}
 	end
-	local menu = assets.menu
 	local useMenuImage = assets.useMenuImage ~= false
-	if type(menu) == "string" and menu ~= "" and useMenuImage then
+	local assetManager = context.ui and context.ui.assetManager
+	local menu
+	if useMenuImage and type(assetManager) == "table" and type(assetManager.GetImage) == "function" then
+		menu = assetManager:GetImage("menu")
+	elseif useMenuImage and type(assets.menu) == "string" and string.match(assets.menu, "^rbxassetid://%d+$") then
+		menu = assets.menu
+	end
+	if type(menu) == "string" and menu ~= "" then
 		self.logo = track(create("ImageLabel"))
 		if self.logo then
 			setProp(self.logo, "Name", "Logo")
@@ -22247,19 +22691,29 @@ function Header.new(window, context)
 			self.logoFallback = track(create("TextLabel"))
 			if self.logoFallback then
 				setProp(self.logoFallback, "Name", "LogoFallback")
-				setProp(self.logoFallback, "Text", "LUHUB")
-				setProp(self.logoFallback, "Size", udim2(0, 92, 0, 36))
+				setProp(self.logoFallback, "Text", "L")
+				setProp(self.logoFallback, "Size", udim2(0, 36, 0, 36))
 				setProp(self.logoFallback, "Position", udim2(0, 12, 0.5, -18))
 				setProp(self.logoFallback, "BackgroundTransparency", 1)
 				setProp(self.logoFallback, "Font", font("GothamBold"))
 				setProp(self.logoFallback, "TextColor3", accent)
+				local okCenter, centerAlignment = pcall(function()
+					return Enum.TextXAlignment.Center
+				end)
+				if okCenter then
+					setProp(self.logoFallback, "TextXAlignment", centerAlignment)
+				end
 				setProp(self.logoFallback, "Visible", false)
 				setProp(self.logoFallback, "Parent", self.frame)
 			end
 			local loadedSignal = self.logo.ImageLoaded
 			if loadedSignal and type(loadedSignal.Connect) == "function" then
 				local ok, connection = pcall(loadedSignal.Connect, loadedSignal, function()
-					setAssetStatus(context, "menu", "loaded")
+					if type(assetManager) == "table" and type(assetManager.SetDisplayStatus) == "function" then
+						assetManager:SetDisplayStatus("menu", "loaded")
+					else
+						setAssetStatus(context, "menu", "loaded")
+					end
 				end)
 				if ok and connection then
 					table.insert(self.connections, connection)
@@ -22270,7 +22724,11 @@ function Header.new(window, context)
 				local ok, connection = pcall(failedSignal.Connect, failedSignal, function(message)
 					setProp(self.logo, "Visible", false)
 					setProp(self.logoFallback, "Visible", self.logoFallback ~= nil)
-					setAssetStatus(context, "menu", "failed", tostring(message or "Roblox could not load the configured image"))
+					if type(assetManager) == "table" and type(assetManager.SetDisplayStatus) == "function" then
+						assetManager:SetDisplayStatus("menu", "failed", tostring(message or "Roblox could not load the configured image"))
+					else
+						setAssetStatus(context, "menu", "failed", tostring(message or "Roblox could not load the configured image"))
+					end
 					local logger = context.logger
 					if type(logger) == "table" and type(logger.Warn) == "function" then
 						logger:Warn("menu asset failed to load; using text fallback", { asset = "menu", detail = tostring(message) })
@@ -22286,21 +22744,26 @@ function Header.new(window, context)
 		self.logo = track(create("TextLabel"))
 		if self.logo then
 			setProp(self.logo, "Name", "Logo")
-			setProp(self.logo, "Text", "LUHUB")
-			setProp(self.logo, "Size", udim2(0, 92, 0, 36))
+			setProp(self.logo, "Text", "L")
+			setProp(self.logo, "Size", udim2(0, 36, 0, 36))
 			setProp(self.logo, "Position", udim2(0, 12, 0.5, -18))
 			setProp(self.logo, "BackgroundTransparency", 1)
 			setProp(self.logo, "Font", font("GothamBold"))
 			setProp(self.logo, "TextColor3", accent)
-			local okAlignment, leftAlignment = pcall(function()
-				return Enum.TextXAlignment.Left
+			local okAlignment, centerAlignment = pcall(function()
+				return Enum.TextXAlignment.Center
 			end)
 			if okAlignment then
-				setProp(self.logo, "TextXAlignment", leftAlignment)
+				setProp(self.logo, "TextXAlignment", centerAlignment)
 			end
 			setProp(self.logo, "Parent", self.frame)
 		end
-		setAssetStatus(context, "menu", type(menu) == "string" and menu ~= "" and not useMenuImage and "disabled" or "unconfigured")
+		if useMenuImage and type(assetManager) == "table" and type(assetManager.GetStatus) == "function" then
+			local status = assetManager:GetStatus("menu")
+			setAssetStatus(context, "menu", status.status, status.detail)
+		else
+			setAssetStatus(context, "menu", useMenuImage and "unconfigured" or "disabled")
+		end
 	end
 
 	self.titleLabel = track(create("TextLabel"))
@@ -22309,7 +22772,7 @@ function Header.new(window, context)
 		setProp(self.titleLabel, "Name", "Title")
 		setProp(self.titleLabel, "Text", self.title)
 		setProp(self.titleLabel, "Size", udim2(1, -260, 0, 26))
-		setProp(self.titleLabel, "Position", udim2(0, 116, 0, 10))
+		setProp(self.titleLabel, "Position", udim2(0, 56, 0, 10))
 		setProp(self.titleLabel, "BackgroundTransparency", 1)
 		setProp(self.titleLabel, "Font", font("GothamBold"))
 		setProp(self.titleLabel, "TextColor3", text)
@@ -22328,7 +22791,7 @@ function Header.new(window, context)
 		setProp(self.versionLabel, "Name", "Version")
 		setProp(self.versionLabel, "Text", "v" .. self.version)
 		setProp(self.versionLabel, "Size", udim2(0, 70, 0, 20))
-		setProp(self.versionLabel, "Position", udim2(0, 116, 0, 30))
+		setProp(self.versionLabel, "Position", udim2(0, 56, 0, 30))
 		setProp(self.versionLabel, "BackgroundTransparency", 1)
 		setProp(self.versionLabel, "Font", font("Gotham"))
 		setProp(self.versionLabel, "TextColor3", secondary)
@@ -22339,6 +22802,19 @@ function Header.new(window, context)
 			setProp(self.versionLabel, "TextXAlignment", versionAlignment)
 		end
 		setProp(self.versionLabel, "Parent", self.frame)
+	end
+
+	self.statusLabel = track(create("TextLabel"))
+	if self.statusLabel then
+		setProp(self.statusLabel, "Name", "ApplicationStatus")
+		setProp(self.statusLabel, "Text", "Starting")
+		setProp(self.statusLabel, "Size", udim2(0, 78, 0, 24))
+		setProp(self.statusLabel, "Position", udim2(1, -170, 0.5, -12))
+		setProp(self.statusLabel, "BackgroundTransparency", 1)
+		setProp(self.statusLabel, "Font", font("Gotham"))
+		setProp(self.statusLabel, "TextSize", 11)
+		setProp(self.statusLabel, "TextColor3", themeColor(context, "Success", rgb(0.28, 0.78, 0.5)))
+		setProp(self.statusLabel, "Parent", self.frame)
 	end
 
 	self.minimizeButton = track(create("TextButton"))
@@ -22353,6 +22829,31 @@ function Header.new(window, context)
 		setProp(self.minimizeButton, "Parent", self.frame)
 		for _, connection in ipairs(connectButton(self.minimizeButton, function()
 			for _, callback in ipairs(table.move(self.minimizeCallbacks, 1, #self.minimizeCallbacks, 1, {})) do
+				pcall(callback)
+			end
+		end)) do
+			table.insert(self.connections, connection)
+		end
+	end
+
+	self.sidebarButton = track(create("TextButton"))
+	if self.sidebarButton then
+		setProp(self.sidebarButton, "Name", "ToggleSidebar")
+		setProp(self.sidebarButton, "Text", "‹")
+		setProp(self.sidebarButton, "Size", udim2(0, 30, 0, 30))
+		setProp(self.sidebarButton, "Position", udim2(1, -158, 0.5, -15))
+		setProp(self.sidebarButton, "BackgroundColor3", themeColor(context, "SecondarySurface", rgb(0.15, 0.11, 0.22)))
+		setProp(self.sidebarButton, "TextColor3", text)
+		setProp(self.sidebarButton, "BorderSizePixel", 0)
+		setProp(self.sidebarButton, "AutoButtonColor", true)
+		setProp(self.sidebarButton, "Parent", self.frame)
+		local sidebarCorner = track(create("UICorner"))
+		if sidebarCorner then
+			setProp(sidebarCorner, "CornerRadius", udim(0, 8))
+			setProp(sidebarCorner, "Parent", self.sidebarButton)
+		end
+		for _, connection in ipairs(connectButton(self.sidebarButton, function()
+			for _, callback in ipairs(table.move(self.sidebarCallbacks, 1, #self.sidebarCallbacks, 1, {})) do
 				pcall(callback)
 			end
 		end)) do
@@ -22383,6 +22884,10 @@ function Header.new(window, context)
 		return self.frame
 	end
 
+	function self:GetSidebarButton()
+		return self.sidebarButton
+	end
+
 	function self:SetTitle(value)
 		self.title = tostring(value)
 		if self.titleLabel then
@@ -22399,11 +22904,36 @@ function Header.new(window, context)
 		return self.version
 	end
 
+	function self:SetStatus(value)
+		self.status = tostring(value or "")
+		if self.statusLabel then
+			setProp(self.statusLabel, "Text", self.status)
+			local isError = string.find(string.lower(self.status), "issue", 1, true) ~= nil
+			setProp(self.statusLabel, "TextColor3", isError
+				and themeColor(context, "Error", rgb(0.9, 0.3, 0.35))
+				or themeColor(context, "Success", rgb(0.28, 0.78, 0.5)))
+		end
+		return self.status
+	end
+
 	function self:OnMinimize(callback)
 		if type(callback) == "function" then
 			table.insert(self.minimizeCallbacks, callback)
 		end
 		return self
+	end
+
+	function self:OnSidebarToggle(callback)
+		if type(callback) == "function" then
+			table.insert(self.sidebarCallbacks, callback)
+		end
+		return self
+	end
+
+	function self:SetSidebarCollapsed(collapsed)
+		if self.sidebarButton then
+			setProp(self.sidebarButton, "Text", collapsed and "›" or "‹")
+		end
 	end
 
 	function self:OnClose(callback)
@@ -22422,6 +22952,7 @@ function Header.new(window, context)
 		end
 		self.connections = {}
 		self.minimizeCallbacks = {}
+		self.sidebarCallbacks = {}
 		self.closeCallbacks = {}
 		self.context = nil
 		self.window = nil
@@ -22577,9 +23108,10 @@ function Window.new(context)
 	self.mounted = false
 	self.contentFramesReady = false
 	self.selectedTab = nil
+	self.sidebarCollapsed = false
 	self.drag = { active = false, candidate = false, pointer = nil, position = nil }
-	self.width = 900
-	self.height = 560
+	self.width = 760
+	self.height = 500
 
 	local function track(instance)
 		if instance == nil then
@@ -22621,6 +23153,7 @@ function Window.new(context)
 		end
 		local scale = 1
 		local portrait = false
+		local isMobile = false
 		local mobile = context.ui and context.ui.mobile
 		if type(mobile) == "table" then
 			if type(mobile.GetScale) == "function" then
@@ -22633,24 +23166,30 @@ function Window.new(context)
 				local ok, value = pcall(mobile.IsPortrait, mobile)
 				portrait = ok and value == true
 			end
+			if type(mobile.IsMobile) == "function" then
+				local ok, value = pcall(mobile.IsMobile, mobile)
+				isMobile = ok and value == true
+			end
 		end
 		scale = tonumber(scale) or 1
 		if scale <= 0 then
 			scale = 1
 		end
-		self.width = math.floor((portrait and 420 or 900) * scale)
-		self.height = math.floor((portrait and 640 or 560) * scale)
+		self.width = math.floor((portrait and 420 or (isMobile and 640 or 760)) * scale)
+		self.height = math.floor((portrait and 600 or (isMobile and 420 or 500)) * scale)
 		if type(mobile) == "table" then
 			local viewportWidth = tonumber(mobile.width)
 			local viewportHeight = tonumber(mobile.height)
 			if viewportWidth and viewportWidth > 0 then
-				self.width = math.min(self.width, math.max(1, math.floor(viewportWidth - 32)))
+				local maxWidth = math.max(1, math.floor(viewportWidth - 24))
+				self.width = math.min(math.max(self.width, math.min(340, maxWidth)), maxWidth)
 			end
 			if viewportHeight and viewportHeight > 0 then
-				self.height = math.min(self.height, math.max(1, math.floor(viewportHeight - 32)))
+				local maxHeight = math.max(1, math.floor(viewportHeight - 24))
+				self.height = math.min(math.max(self.height, math.min(300, maxHeight)), maxHeight)
 			end
 		end
-		local sidebarWidth = math.floor((portrait and 150 or 200) * scale)
+		local sidebarWidth = self.sidebarCollapsed and 0 or math.floor((portrait and 124 or (isMobile and 156 or 176)) * scale)
 		local headerHeight = math.floor(56 * scale)
 		local mainHeight = self.minimized and headerHeight or self.height
 
@@ -22660,8 +23199,12 @@ function Window.new(context)
 			setProp(self.header:GetFrame(), "Size", udim2(1, 0, 0, headerHeight))
 		end
 		if self.sidebar then
+			setProp(self.sidebar:GetFrame(), "Visible", not self.sidebarCollapsed and not self.minimized)
 			setProp(self.sidebar:GetFrame(), "Size", udim2(0, sidebarWidth, 1, -headerHeight))
 			setProp(self.sidebar:GetFrame(), "Position", udim2(0, 0, 0, headerHeight))
+		end
+		if self.header and type(self.header.GetSidebarButton) == "function" then
+			setProp(self.header:GetSidebarButton(), "Visible", not portrait)
 		end
 		setProp(self.contentContainer, "Size", udim2(1, -sidebarWidth, 1, -headerHeight))
 		setProp(self.contentContainer, "Position", udim2(0, sidebarWidth, 0, headerHeight))
@@ -22718,6 +23261,29 @@ function Window.new(context)
 
 	function self:GetHeaderFrame()
 		return self.header and self.header:GetFrame() or nil
+	end
+
+	function self:SetStatus(value)
+		if self.header and type(self.header.SetStatus) == "function" then
+			return self.header:SetStatus(value)
+		end
+		return nil
+	end
+
+	function self:SetSidebarCollapsed(collapsed)
+		if self.destroyed then
+			return false
+		end
+		self.sidebarCollapsed = collapsed == true
+		if self.header and type(self.header.SetSidebarCollapsed) == "function" then
+			self.header:SetSidebarCollapsed(self.sidebarCollapsed)
+		end
+		self:UpdateLayout()
+		return self.sidebarCollapsed
+	end
+
+	function self:ToggleSidebar()
+		return self:SetSidebarCollapsed(not self.sidebarCollapsed)
 	end
 
 	function self:GetSidebarFrame()
@@ -22831,9 +23397,15 @@ function Window.new(context)
 		if self.destroyed then
 			return false
 		end
+		self.minimized = false
 		self.open = true
 		setProp(self.screenGui, "Enabled", true)
 		setProp(self.mainFrame, "Visible", true)
+		setProp(self.restoreButton, "Visible", false)
+		setProp(self.contentContainer, "Visible", true)
+		if self.sidebar then
+			setProp(self.sidebar:GetFrame(), "Visible", true)
+		end
 		playAnimation("FadeIn", self.mainFrame, 0.2)
 		return true
 	end
@@ -22843,8 +23415,11 @@ function Window.new(context)
 			return false
 		end
 		self.open = false
-		setProp(self.screenGui, "Enabled", false)
+		self.minimized = false
+		setProp(self.screenGui, "Enabled", true)
 		setProp(self.mainFrame, "Visible", false)
+		setProp(self.restoreButton, "Text", "Open Luhub")
+		setProp(self.restoreButton, "Visible", self.restoreButton ~= nil)
 		playAnimation("FadeOut", self.mainFrame, 0.2)
 		return true
 	end
@@ -22858,9 +23433,27 @@ function Window.new(context)
 		else
 			self.minimized = not self.minimized
 		end
-		setProp(self.contentContainer, "Visible", not self.minimized)
-		if self.sidebar then
-			setProp(self.sidebar:GetFrame(), "Visible", not self.minimized)
+		if self.minimized then
+			if self.restoreButton ~= nil then
+				setProp(self.mainFrame, "Visible", false)
+				setProp(self.restoreButton, "Text", "Luhub")
+				setProp(self.restoreButton, "Visible", true)
+			else
+				setProp(self.contentContainer, "Visible", false)
+				if self.sidebar then
+					setProp(self.sidebar:GetFrame(), "Visible", false)
+				end
+			end
+		else
+			setProp(self.mainFrame, "Visible", true)
+			setProp(self.restoreButton, "Visible", false)
+			setProp(self.contentContainer, "Visible", true)
+			if self.sidebar then
+				setProp(self.sidebar:GetFrame(), "Visible", true)
+			end
+			setProp(self.screenGui, "Enabled", true)
+			setProp(self.restoreButton, "Text", "Luhub")
+			self.open = true
 		end
 		self:UpdateLayout()
 		playAnimation(self.minimized and "FadeOut" or "FadeIn", self.mainFrame, 0.15)
@@ -22914,6 +23507,28 @@ function Window.new(context)
 			setProp(self.screenGui, "ZIndexBehavior", zIndexBehavior)
 		end
 	end
+	self.restoreButton = track(create("TextButton"))
+	if self.restoreButton then
+		setProp(self.restoreButton, "Name", "RestoreLuhub")
+		setProp(self.restoreButton, "Text", "Luhub")
+		setProp(self.restoreButton, "Size", udim2(0, 88, 0, 38))
+		setProp(self.restoreButton, "Position", udim2(1, -104, 1, -56))
+		setProp(self.restoreButton, "BackgroundColor3", themeColor(context, "Surface", rgb(0.1, 0.07, 0.16)))
+		setProp(self.restoreButton, "TextColor3", themeColor(context, "Text", rgb(0.95, 0.94, 0.98)))
+		setProp(self.restoreButton, "BorderSizePixel", 0)
+		setProp(self.restoreButton, "AutoButtonColor", true)
+		setProp(self.restoreButton, "Visible", false)
+		setProp(self.restoreButton, "ZIndex", 20)
+		setProp(self.restoreButton, "Parent", self.screenGui)
+		local restoreCorner = track(create("UICorner"))
+		if restoreCorner then
+			setProp(restoreCorner, "CornerRadius", udim(0, 12))
+			setProp(restoreCorner, "Parent", self.restoreButton)
+		end
+		connect(self.restoreButton.Activated, function()
+			self:Minimize(false)
+		end)
+	end
 
 	self.mainFrame = track(create("Frame"))
 	if self.mainFrame then
@@ -22933,8 +23548,14 @@ function Window.new(context)
 	if type(assets) ~= "table" then
 		assets = {}
 	end
-	local backgroundId = assets.background
+	local assetManager = context.ui and context.ui.assetManager
 	local useBackground = assets.useBackgroundImage ~= false
+	local backgroundId
+	if useBackground and type(assetManager) == "table" and type(assetManager.GetImage) == "function" then
+		backgroundId = assetManager:GetImage("background")
+	elseif useBackground and type(assets.background) == "string" and string.match(assets.background, "^rbxassetid://%d+$") then
+		backgroundId = assets.background
+	end
 	self.backgroundImage = track(create("ImageLabel"))
 	if self.backgroundImage then
 		setProp(self.backgroundImage, "Name", "Background")
@@ -22951,7 +23572,11 @@ function Window.new(context)
 			local loadedSignal = getProp(self.backgroundImage, "ImageLoaded")
 			if loadedSignal and type(loadedSignal.Connect) == "function" then
 				connect(loadedSignal, function()
-					setAssetStatus(context, "background", "loaded")
+					if type(assetManager) == "table" and type(assetManager.SetDisplayStatus) == "function" then
+						assetManager:SetDisplayStatus("background", "loaded")
+					else
+						setAssetStatus(context, "background", "loaded")
+					end
 				end)
 			end
 			local failedSignal = getProp(self.backgroundImage, "ImageFailed")
@@ -22961,7 +23586,11 @@ function Window.new(context)
 					setProp(self.backgroundImage, "ImageTransparency", 1)
 					setProp(self.backgroundImage, "BackgroundColor3", themeColor(context, "Background", rgb(0.04, 0.03, 0.06)))
 					setProp(self.backgroundImage, "BackgroundTransparency", 0)
-					setAssetStatus(context, "background", "failed", tostring(message or "Roblox could not load the configured image"))
+					if type(assetManager) == "table" and type(assetManager.SetDisplayStatus) == "function" then
+						assetManager:SetDisplayStatus("background", "failed", tostring(message or "Roblox could not load the configured image"))
+					else
+						setAssetStatus(context, "background", "failed", tostring(message or "Roblox could not load the configured image"))
+					end
 					local logger = context.logger
 					if type(logger) == "table" and type(logger.Warn) == "function" then
 						logger:Warn("background asset failed to load; using themed fallback", { asset = "background", detail = tostring(message) })
@@ -22973,7 +23602,12 @@ function Window.new(context)
 			setProp(self.backgroundImage, "ImageTransparency", 1)
 			setProp(self.backgroundImage, "BackgroundColor3", themeColor(context, "Background", rgb(0.04, 0.03, 0.06)))
 			setProp(self.backgroundImage, "BackgroundTransparency", 0)
-			setAssetStatus(context, "background", useBackground and "unconfigured" or "disabled")
+			if useBackground and type(assetManager) == "table" and type(assetManager.GetStatus) == "function" then
+				local status = assetManager:GetStatus("background")
+				setAssetStatus(context, "background", status.status, status.detail)
+			else
+				setAssetStatus(context, "background", useBackground and "unconfigured" or "disabled")
+			end
 		end
 	elseif useBackground and type(backgroundId) == "string" and backgroundId ~= "" then
 		setAssetStatus(context, "background", "fallback", "ImageLabel could not be created")
@@ -23008,6 +23642,9 @@ function Window.new(context)
 		setProp(self.header:GetFrame(), "ZIndex", 4)
 		self.header:OnMinimize(function()
 			self:Minimize()
+		end)
+		self.header:OnSidebarToggle(function()
+			self:ToggleSidebar()
 		end)
 		self.header:OnClose(function()
 			self:Close()
@@ -23124,6 +23761,7 @@ local Bootstrap = __bundleRequire("Core/Bootstrap.lua")
 local ThemeManager = __bundleRequire("UI/ThemeManager.lua")
 local Components = __bundleRequire("UI/Components.lua")
 local AnimationManager = __bundleRequire("UI/AnimationManager.lua")
+local AssetManager = __bundleRequire("UI/AssetManager.lua")
 local MobileAdapter = __bundleRequire("UI/MobileAdapter.lua")
 local Window = __bundleRequire("UI/Window.lua")
 local Navigation = __bundleRequire("UI/Navigation.lua")
@@ -23209,6 +23847,7 @@ function Luhub.buildUI(context)
 			{ "mobile", self.mobile },
 			{ "window", self.window },
 			{ "components", self.components },
+			{ "assetManager", self.assetManager },
 			{ "theme", self.theme },
 		}) do
 			local ok, err = destroy(resource[1], resource[2])
@@ -23243,6 +23882,9 @@ function Luhub.buildUI(context)
 
 	local animation = AnimationManager.new(context)
 	ui.animation = animation
+
+	local assetManager = AssetManager.new(context)
+	ui.assetManager = assetManager
 
 	local mobile = MobileAdapter.new(context)
 	ui.mobile = mobile
@@ -23459,6 +24101,9 @@ function Luhub.start(options)
 	})
 
 	local context, ok, errors = bootstrap:Start()
+	if context and context.ui and context.ui.window and type(context.ui.window.SetStatus) == "function" then
+		context.ui.window:SetStatus(ok and "Ready" or "Issues")
+	end
 	if context and context.ui and context.ui.loading and type(context.ui.loading.Hide) == "function" then
 		context.ui.loading:Hide()
 	end

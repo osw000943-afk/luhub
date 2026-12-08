@@ -258,6 +258,35 @@ function ModuleManager.new(options)
 		return true
 	end
 
+	function self:Retry(name, context)
+		local record = self.modules[name]
+		if not record then
+			return false, "module not registered: " .. tostring(name)
+		end
+		if record.status ~= "error" then
+			return false, "module is not in error state: " .. tostring(record.status)
+		end
+		if record.destroyed or record.status == "destroyed" then
+			return false, "module was destroyed: " .. name
+		end
+		record.status = "registered"
+		record.error = nil
+		record.failure = nil
+		record.initialised = false
+		record.initAt = nil
+		record.enabledAt = nil
+		log("Info", "retrying module " .. name)
+		local initialised, initError = self:Init(name, context or self.context)
+		if not initialised then
+			return false, initError
+		end
+		local enabled, enableError = self:Enable(name)
+		if not enabled then
+			return false, enableError
+		end
+		return true
+	end
+
 	function self:Disable(name)
 		local record = self.modules[name]
 		if not record then
@@ -300,27 +329,37 @@ function ModuleManager.new(options)
 			priorError = record.error
 		end
 		local ok, result, detail = pcall(record.instance.Destroy, record.instance)
+		local cleanupFailure = nil
 		if self.cleanup then
 			if type(self.cleanup.CleanupModule) == "function" then
-				local cleanupOk, cleanupErr = pcall(self.cleanup.CleanupModule, self.cleanup, name)
+				local cleanupOk, _, cleanupFailures = pcall(self.cleanup.CleanupModule, self.cleanup, name)
 				if not cleanupOk then
-					log("Warn", string.format("module %s cleanup failed at CleanupModule: %s", name, tostring(cleanupErr)), { module = name, stage = "Destroy", operation = "CleanupModule" })
+					cleanupFailure = tostring(_)
+				elseif type(cleanupFailures) == "table" and #cleanupFailures > 0 then
+					local messages = {}
+					for _, failure in ipairs(cleanupFailures) do
+						table.insert(messages, tostring(failure.kind or "resource") .. ": " .. tostring(failure.message or "cleanup failed"))
+					end
+					cleanupFailure = table.concat(messages, "; ")
 				end
 			end
 		end
 		if self.events and type(self.events.ModuleDestroyed) == "table" then
 			pcall(self.events.ModuleDestroyed.Fire, self.events.ModuleDestroyed, name)
 		end
-		record.destroyed = ok and result ~= false
-		if not ok or result == false then
+		record.destroyed = ok and result ~= false and cleanupFailure == nil
+		if not ok or result == false or cleanupFailure ~= nil then
 			local err = not ok and result or (detail or "Destroy returned false")
+			if cleanupFailure ~= nil then
+				err = "tracked cleanup failed: " .. cleanupFailure
+			end
 			record.destroyed = false
 			if priorError ~= nil then
 				record.status = "error"
 				record.error = priorError
 				record.failure.cleanupFailure = {
 					stage = "Destroy",
-					operation = "module.Destroy()",
+					operation = cleanupFailure ~= nil and "CleanupManager:CleanupModule()" or "module.Destroy()",
 					message = tostring(err),
 					traceback = traceback(err),
 					recovery = "cleanup remains incomplete",
@@ -329,7 +368,14 @@ function ModuleManager.new(options)
 				log("Error", string.format("module %s Destroy cleanup failed after %s failure: %s", name, record.failure.stage, tostring(err)), record.failure)
 				return false, tostring(err)
 			end
-			return fail(record, "Destroy", "module.Destroy()", err, nil, not ok and result or nil)
+			return fail(
+				record,
+				"Destroy",
+				cleanupFailure ~= nil and "CleanupManager:CleanupModule()" or "module.Destroy()",
+				err,
+				nil,
+				not ok and result or nil
+			)
 		end
 		if priorError ~= nil then
 			record.status = "error"

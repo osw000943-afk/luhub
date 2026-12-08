@@ -2,6 +2,7 @@ local Main = require(script.Parent.Parent.Main)
 local Navigation = require(script.Parent.Parent.UI.Navigation)
 
 require(script.Parent.ConfigTests)
+require(script.Parent.AssetTests)
 require(script.Parent.DataTests)
 require(script.Parent.CleanupTests)
 require(script.Parent.ModuleTests)
