@@ -99,11 +99,11 @@ local function paint(instance, color, transparency)
 end
 
 local function connect(signal, callback)
-	if type(signal) ~= "table" or type(signal.Connect) ~= "function" then
+	if signal == nil or type(signal.Connect) ~= "function" then
 		return nil
 	end
 	local ok, connection = pcall(signal.Connect, signal, callback)
-	if ok and type(connection) == "table" and type(connection.Disconnect) == "function" then
+	if ok and connection ~= nil and type(connection.Disconnect) == "function" then
 		return connection
 	end
 	return nil
@@ -113,20 +113,29 @@ local function axis(value, name)
 	if type(value) == "number" then
 		return value
 	end
-	if type(value) ~= "table" then
+	if value == nil then
 		return nil
 	end
-	local component = value[name]
+	local ok, component = pcall(function()
+		return value[name]
+	end)
+	if not ok then
+		return nil
+	end
 	if type(component) == "number" then
 		return component
 	end
-	if type(component) == "table" then
-		if type(component.Offset) == "number" then
-			return component.Offset
-		end
-		if type(component.Scale) == "number" then
-			return component.Scale
-		end
+	local okOffset, offset = pcall(function()
+		return component.Offset
+	end)
+	if okOffset and type(offset) == "number" then
+		return offset
+	end
+	local okScale, scale = pcall(function()
+		return component.Scale
+	end)
+	if okScale and type(scale) == "number" then
+		return scale
 	end
 	return nil
 end
@@ -279,7 +288,7 @@ function ScrollContainer.new(parent, opts)
 			end
 		end
 		table.clear(connections)
-		if type(root) == "table" and type(root.Destroy) == "function" then
+		if root ~= nil and type(root.Destroy) == "function" then
 			pcall(root.Destroy, root)
 		end
 	end
@@ -289,23 +298,24 @@ function ScrollContainer.new(parent, opts)
 	end
 
 	local function handleInput(input)
-		if destroyed or type(input) ~= "table" then
+		if destroyed or input == nil then
 			return
 		end
 		local inputType = input.UserInputType
 		local wheel = inputType == "MouseWheel"
-		if type(Enum) == "table" and type(Enum.UserInputType) == "table" then
-			if inputType == Enum.UserInputType.MouseWheel then
-				wheel = true
-			end
+		local okEnum, mouseWheel = pcall(function()
+			return Enum.UserInputType.MouseWheel
+		end)
+		if okEnum and inputType == mouseWheel then
+			wheel = true
 		end
 		if not wheel then
 			return
 		end
 		local position = input.Position
-		local delta = type(position) == "table" and position.Z or nil
-		if type(delta) ~= "number" and type(input.Delta) == "table" then
-			delta = input.Delta.Z
+		local delta = read(position, "Z")
+		if type(delta) ~= "number" then
+			delta = read(read(input, "Delta"), "Z")
 		end
 		if type(delta) ~= "number" or delta == 0 then
 			return

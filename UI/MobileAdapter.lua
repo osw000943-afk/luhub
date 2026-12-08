@@ -13,15 +13,23 @@ local function configGet(context, path, fallback)
 end
 
 local function readSize(source, names)
-	if type(source) ~= "table" then
+	if source == nil then
 		return nil
 	end
 	for _, name in ipairs(names) do
 		local ok, value = pcall(function()
 			return source[name]
 		end)
-		if ok and value ~= nil and type(value.X) == "number" and type(value.Y) == "number" then
-			return value
+		if ok and value ~= nil then
+			local okX, x = pcall(function()
+				return value.X
+			end)
+			local okY, y = pcall(function()
+				return value.Y
+			end)
+			if okX and okY and type(x) == "number" and type(y) == "number" then
+				return { X = x, Y = y }
+			end
 		end
 	end
 	return nil
@@ -33,7 +41,7 @@ local function readViewport(context)
 		return nil
 	end
 	local workspaceService = services.workspace
-	if type(workspaceService) == "table" then
+	if workspaceService ~= nil then
 		local ok, camera = pcall(function()
 			return workspaceService.CurrentCamera
 		end)
@@ -44,12 +52,12 @@ local function readViewport(context)
 			end
 		end
 	end
-	return readSize(services.GuiService, { "ViewportSize", "ScreenSize" }), nil
+	return nil, nil
 end
 
 local function touchEnabled(context)
 	local services = context and context.services
-	if type(services) ~= "table" or type(services.UserInputService) ~= "table" then
+	if type(services) ~= "table" or services.UserInputService == nil then
 		return false
 	end
 	local ok, value = pcall(function()
@@ -74,6 +82,7 @@ function MobileAdapter.new(context)
 	self.height = 0
 	self.scale = tonumber(configGet(context, "ui.scale", 1)) or 1
 	self.connection = nil
+	self.workspaceConnection = nil
 	self.destroyed = false
 
 	function self:Update()
@@ -158,14 +167,45 @@ function MobileAdapter.new(context)
 
 	self:Update()
 
-	if self.camera and type(self.camera.GetPropertyChangedSignal) == "function" then
-		local ok, signal = pcall(self.camera.GetPropertyChangedSignal, self.camera, "ViewportSize")
+	local observedCamera
+	local function bindCamera(camera)
+		if observedCamera == camera then
+			return
+		end
+		observedCamera = camera
+		if self.connection and type(self.connection.Disconnect) == "function" then
+			pcall(self.connection.Disconnect, self.connection)
+		end
+		self.connection = nil
+		if camera and type(camera.GetPropertyChangedSignal) == "function" then
+			local ok, signal = pcall(camera.GetPropertyChangedSignal, camera, "ViewportSize")
+			if ok and signal ~= nil and type(signal.Connect) == "function" then
+				local okConnect, connection = pcall(signal.Connect, signal, function()
+					self:Update()
+				end)
+				if okConnect and connection ~= nil then
+					self.connection = connection
+					local cleanup = context.cleanup
+					if type(cleanup) == "table" and type(cleanup.TrackConnection) == "function" then
+						pcall(cleanup.TrackConnection, cleanup, "UI", connection)
+					end
+				end
+			end
+		end
+	end
+
+	bindCamera(self.camera)
+	local workspaceService = context.services and context.services.workspace
+	if workspaceService and type(workspaceService.GetPropertyChangedSignal) == "function" then
+		local ok, signal = pcall(workspaceService.GetPropertyChangedSignal, workspaceService, "CurrentCamera")
 		if ok and signal ~= nil and type(signal.Connect) == "function" then
 			local okConnect, connection = pcall(signal.Connect, signal, function()
+				local _, camera = readViewport(context)
+				bindCamera(camera)
 				self:Update()
 			end)
 			if okConnect and connection ~= nil then
-				self.connection = connection
+				self.workspaceConnection = connection
 				local cleanup = context.cleanup
 				if type(cleanup) == "table" and type(cleanup.TrackConnection) == "function" then
 					pcall(cleanup.TrackConnection, cleanup, "UI", connection)
@@ -179,7 +219,11 @@ function MobileAdapter.new(context)
 		if self.connection and type(self.connection.Disconnect) == "function" then
 			pcall(self.connection.Disconnect)
 		end
+		if self.workspaceConnection and type(self.workspaceConnection.Disconnect) == "function" then
+			pcall(self.workspaceConnection.Disconnect)
+		end
 		self.connection = nil
+		self.workspaceConnection = nil
 		self.listeners = {}
 		self.context = nil
 	end

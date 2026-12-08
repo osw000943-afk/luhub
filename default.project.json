@@ -1,20 +1,34 @@
 {
   "name": "Luhub",
-  "version": "6.0.0",
-  "description": "Premium modular interface for Roblox experiences",
-  "roblox": {
-    "entry": "src/Main.lua",
-    "output": "Luhub.rbxm"
-  },
-  "sourceDirectories": [
-    "Core",
-    "UI",
-    "Modules",
-    "Data",
-    "Assets"
-  ],
-  "exclude": [
-    "Tests/**",
-    "Build/**"
-  ]
+  "tree": {
+    "$className": "DataModel",
+    "StarterPlayer": {
+      "$className": "StarterPlayer",
+      "StarterPlayerScripts": {
+        "$className": "StarterPlayerScripts",
+        "Luhub": {
+          "$className": "Folder",
+          "Main": {
+            "$path": "Main.lua"
+          },
+          "StandaloneMain": {
+            "$className": "LocalScript",
+            "$path": "StandaloneMain.lua"
+          },
+          "Core": {
+            "$path": "Core"
+          },
+          "UI": {
+            "$path": "UI"
+          },
+          "Modules": {
+            "$path": "Modules"
+          },
+          "Data": {
+            "$path": "Data"
+          }
+        }
+      }
+    }
+  }
 }

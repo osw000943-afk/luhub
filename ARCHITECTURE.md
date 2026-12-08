@@ -1,9 +1,10 @@
 # Luhub v6 Architecture Contract
 
-All production files are ordinary Roblox Luau. They are loaded with Rojo under
-`StarterPlayer.StarterPlayerScripts.Luhub` (a Folder) with `Main.lua` as a LocalScript.
-`script` is therefore the LocalScript or ModuleScript itself; sibling folders are
-addressed with `script.Parent.<Folder>.<Name>`.
+All production files are ordinary Roblox Luau. Rojo places them under
+`StarterPlayer.StarterPlayerScripts.Luhub` (a Folder). `Main.lua` is a
+ModuleScript; `StandaloneMain.lua` is the LocalScript entry that requires it and
+starts the UI. `script` is therefore a LocalScript or ModuleScript and sibling
+folders are addressed with `script.Parent.<Folder>.<Name>`.
 
 ## Rules
 

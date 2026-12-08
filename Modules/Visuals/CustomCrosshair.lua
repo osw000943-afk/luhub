@@ -78,7 +78,7 @@ end
 local function playerGui(context)
 	local services = context and context.services
 	local player = services and services.LocalPlayer
-	if player == nil and services and type(services.Players) == "table" then
+	if player == nil and services and services.Players ~= nil then
 		local ok, value = pcall(function()
 			return services.Players.LocalPlayer
 		end)

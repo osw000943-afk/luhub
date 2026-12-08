@@ -331,8 +331,8 @@ local function connectSignals()
 	end
 	local services = context.services
 	local runService = type(services) == "table" and services.RunService or nil
-	local stepped = type(runService) == "table" and runService.Stepped or nil
-	if type(stepped) == "table" and type(stepped.Connect) == "function" then
+	local stepped = runService ~= nil and runService.Stepped or nil
+	if stepped ~= nil and type(stepped.Connect) == "function" then
 		local callback = function()
 			if not enabled then
 				return
@@ -366,7 +366,7 @@ local function connectSignals()
 					update()
 				end
 			end)
-			if ok and type(connection) == "table" and type(connection.Disconnect) == "function" then
+			if ok and connection ~= nil and type(connection.Disconnect) == "function" then
 				local cleanup = context.cleanup
 				if type(cleanup) == "table" and type(cleanup.TrackConnection) == "function" then
 					pcall(cleanup.TrackConnection, cleanup, moduleName, connection)

@@ -213,7 +213,7 @@ local function newButton(parent, text, name, onClick)
 		TextSize = 13,
 	}, parent)
 	local callback = onClick
-	if button ~= nil and type(button.MouseButton1Click) == "table" then
+	if button ~= nil and button.MouseButton1Click ~= nil then
 		pcall(function()
 			button.MouseButton1Click:Connect(function()
 				if callback then

@@ -38,23 +38,57 @@ local taskStub = {delay=function(_,fn) if fn then pcall(fn) end return {} end, s
 
 local ROOT = "/workspaces/luhub"
 local requireCache = {}
+local moduleNodes = {}
+
+local function hasModule(path)
+    local sourcePath = ROOT .. "/" .. path:gsub("%.", "/")
+    local file = io.open(sourcePath .. ".lua", "r")
+    if file then file:close(); return true end
+    file = io.open(sourcePath .. "/init.lua", "r")
+    if file then file:close(); return true end
+    return false
+end
+
+local function getModuleNode(path)
+    if moduleNodes[path] then return moduleNodes[path] end
+    local name = path:match("[^.]+$")
+    local parentPath = path:match("^(.*)%.[^.]+$")
+    local node = { Name = name, __path = path }
+    moduleNodes[path] = node
+    if parentPath then node.Parent = getModuleNode(parentPath) end
+    setmetatable(node, { __index = function(_, key)
+        local childPath = path .. "." .. tostring(key)
+        if hasModule(childPath) then return getModuleNode(childPath) end
+    end })
+    return node
+end
+
 local function requirePath(modulePath)
-    if requireCache[modulePath] then return requireCache[modulePath] end
-    local abs = ROOT .. "/" .. modulePath:gsub("%.","/") .. ".lua"
+    local normalizedPath = modulePath:gsub("\\", "/"):gsub("%.lua$", ""):gsub("/", ".")
+    if requireCache[normalizedPath] then return requireCache[normalizedPath] end
+    local relativePath = normalizedPath:gsub("%.", "/")
+    local abs = ROOT .. "/" .. relativePath .. ".lua"
     local src = nil; local f = io.open(abs, "r")
     if f then src = f:read("*a"); f:close() end
-    if not src then abs = ROOT .. "/" .. modulePath:gsub("%.","/") .. "/init.lua"; f = io.open(abs, "r"); if f then src = f:read("*a"); f:close() end end
+    if not src then abs = ROOT .. "/" .. relativePath .. "/init.lua"; f = io.open(abs, "r"); if f then src = f:read("*a"); f:close() end end
     if not src then return nil end
-    local chunk, err = loadstring(src, modulePath)
+    local chunk, err = (loadstring or load)(src, normalizedPath)
     if not chunk then return nil end
     local env = setmetatable({}, {__index = _G})
     env.Instance = Instance; env.UDim2 = {new=function() return {} end}; env.UDim = {new=function() return {} end}
     env.Vector2 = {new=function() return {} end}; env.TweenInfo = {new=function() return {} end}
     env.task = taskStub; env.game = gameStub; env.typeof = function() return nil end; env.os = os
+    env.script = getModuleNode(normalizedPath)
+    env.require = function(node)
+        if type(node) ~= "table" or type(node.__path) ~= "string" then
+            error("invalid test module reference")
+        end
+        return requirePath(node.__path)
+    end
     setfenv(chunk, env)
     local ok, result = pcall(chunk)
     if not ok then return nil end
-    requireCache[modulePath] = result
+    requireCache[normalizedPath] = result
     return result
 end
 
@@ -109,7 +143,7 @@ local Toast = requirePath("UI/Toast.lua")
 local LoadingScreen = requirePath("UI/LoadingScreen.lua")
 local EventManager = requirePath("Core/EventManager.lua")
 local events = EventManager.new({ logger = { silent = true, Warn=function() end, Info=function() end, Error=function() end } })
-local nsig = events.newSignal and events:newSignal() or { Connect=function() return {Disconnect=function() end end}, Fire=function() end }
+local nsig = newSignal()
 local context = { ui = { theme = ThemeManager.new({}) }, signals = { NotificationShown = nsig, NotificationDismissed = nsig }, logger = { silent = true } }
 local screenGui = Instance.new("ScreenGui")
 local modal = Modal.new(screenGui, { title = "Del?", message = "Sure?", destructive = true, onConfirm = function() end, onCancel = function() end })
@@ -140,17 +174,47 @@ mobile:Destroy()
 
 local Navigation = requirePath("UI/Navigation.lua")
 local Window = requirePath("UI/Window.lua")
-local context2 = { services = { UserInputService = { InputBegan = { Connect=function() return {Disconnect=function() end end} }, InputChanged=function() end, InputEnded=function() end }, Players = { LocalPlayer = nil }, TweenService = { Create=function() return {Play=function() end, Cancel=function() end } }, workspace = { CurrentCamera = { ViewportSize = { X = 1280, Y = 800 } } }, GuiService = {} }, ui = { theme = ThemeManager.new({}), window = nil }, config = { Get=function() return "" end, Subscribe=function() return { Disconnect=function() end end } }, cleanup = { TrackInstance=function() end, TrackConnection=function() end }, notifications = {} }
+local context2 = {
+    services = {
+        UserInputService = {
+            InputBegan = newSignal(),
+            InputChanged = newSignal(),
+            InputEnded = newSignal(),
+            TouchEnabled = true,
+        },
+        Players = { LocalPlayer = nil },
+        TweenService = { Create = function() return { Play = function() end, Cancel = function() end } end },
+        workspace = { CurrentCamera = { ViewportSize = { X = 667, Y = 375 } } },
+        GuiService = {},
+    },
+    ui = { theme = ThemeManager.new({}), window = nil },
+    config = { Get = function() return "" end, Subscribe = function() return { Disconnect = function() end } end },
+    cleanup = { TrackInstance = function() end, TrackConnection = function() end },
+    notifications = {},
+}
+context2.ui.mobile = MobileAdapter.new({ services = context2.services })
 context2.ui.window = Window.new(context2)
-context2.ui.window:Mount(screenGui)
+check(context2.ui.window.width <= 667 and context2.ui.window.height <= 375, "mobile window fits viewport")
+local mounted, mountError = context2.ui.window:Mount()
+check(not mounted and mountError == "PlayerGui parent is unavailable", "mount reports missing parent")
+local playerGui = Instance.new("PlayerGui")
+mounted = context2.ui.window:Mount(playerGui)
+check(mounted == true and context2.ui.window:GetScreenGui().Parent == playerGui, "window mounts into PlayerGui")
+check(context2.ui.window:GetScreenGui().DisplayOrder == 10, "ScreenGui uses DisplayOrder")
+check(context2.ui.window:Open() == true and context2.ui.window:GetScreenGui().Enabled == true, "window opens after mount")
 local nav = Navigation.new(context2, context2.ui.window:GetSidebarFrame())
 local tabs = nav:GetTabs()
 check(#tabs == 16, "16 navigation tabs")
+local dashboardButton = nav.sidebar and nav.sidebar.items.dashboard and nav.sidebar.items.dashboard.button
+if dashboardButton and dashboardButton.MouseButton1Click then
+    dashboardButton.MouseButton1Click:Fire()
+end
+check(nav:GetSelected() == "dashboard", "dashboard button selects tab")
 check(nav:Select("farm"), "select farm")
 check(nav:GetSelected() == "farm", "selected farm")
 check(not nav:Select("nope"), "reject unknown tab")
 nav:Destroy()
 context2.ui.window:Destroy()
-print("
-UI TESTS passed=" .. passed .. " failed=" .. failed)
+context2.ui.mobile:Destroy()
+print("\nUI TESTS passed=" .. passed .. " failed=" .. failed)
 os.exit(failed > 0 and 1 or 0)

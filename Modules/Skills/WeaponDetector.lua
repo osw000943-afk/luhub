@@ -75,7 +75,7 @@ end
 local function getPlayer(context)
 	local services = context and context.services
 	local player = services and services.LocalPlayer
-	if player == nil and services and type(services.Players) == "table" then
+	if player == nil and services and services.Players ~= nil then
 		local ok, value = pcall(function()
 			return services.Players.LocalPlayer
 		end)
@@ -191,7 +191,7 @@ function WeaponDetector.new(...)
 		if self.autoTick and self.connection == nil then
 			local services = self.context and self.context.services
 			local runService = services and services.RunService
-			local signal = type(runService) == "table" and (runService.Heartbeat or runService.RenderStepped or runService.Stepped) or nil
+			local signal = runService ~= nil and (runService.Heartbeat or runService.RenderStepped or runService.Stepped) or nil
 			if signal ~= nil then
 				self.connection = call(self.context and self.context.events and call(self.context.events, "ForModule", "Skills"), "Connect", signal, function()
 					self:Scan()

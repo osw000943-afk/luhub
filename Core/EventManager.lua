@@ -17,7 +17,7 @@ function EventManager.new(options)
 		if type(moduleName) ~= "string" or moduleName == "" then
 			return nil, "moduleName must be a non-empty string"
 		end
-		if type(signal) ~= "table" or type(signal.Connect) ~= "function" then
+		if signal == nil or type(signal.Connect) ~= "function" then
 			return nil, "signal must implement Connect"
 		end
 		if type(callback) ~= "function" then
@@ -47,7 +47,7 @@ function EventManager.new(options)
 		if not ok then
 			return nil, "connect failed: " .. tostring(err)
 		end
-		if type(connection) ~= "table" or type(connection.Disconnect) ~= "function" then
+		if connection == nil or type(connection.Disconnect) ~= "function" then
 			return nil, "connect returned an invalid connection"
 		end
 
@@ -70,7 +70,14 @@ function EventManager.new(options)
 				return self:_remove(record)
 			end,
 			_record = record,
-		}, { __index = connection })
+		}, {
+			__index = function(_, key)
+				local ok, value = pcall(function()
+					return connection[key]
+				end)
+				return ok and value or nil
+			end,
+		})
 	end
 
 	function self:_remove(record)
@@ -152,7 +159,7 @@ function EventManager.new(options)
 	end
 
 	function self:Emit(signal, ...)
-		if type(signal) ~= "table" or type(signal.Fire) ~= "function" then
+		if signal == nil or type(signal.Fire) ~= "function" then
 			return false
 		end
 		local ok, err = pcall(signal.Fire, signal, ...)

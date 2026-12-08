@@ -101,11 +101,11 @@ local function paint(instance, color, transparency)
 end
 
 local function connect(signal, callback)
-	if type(signal) ~= "table" or type(signal.Connect) ~= "function" then
+	if signal == nil or type(signal.Connect) ~= "function" then
 		return nil
 	end
 	local ok, connection = pcall(signal.Connect, signal, callback)
-	if ok and type(connection) == "table" and type(connection.Disconnect) == "function" then
+	if ok and connection ~= nil and type(connection.Disconnect) == "function" then
 		return connection
 	end
 	return nil
@@ -229,7 +229,7 @@ function Modal.new(parent, opts)
 				pcall(connection.Disconnect, connection)
 			end
 		end
-		if type(root) == "table" and type(root.Destroy) == "function" then
+		if root ~= nil and type(root.Destroy) == "function" then
 			pcall(root.Destroy, root)
 		end
 	end

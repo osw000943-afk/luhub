@@ -36,7 +36,7 @@ function CleanupManager.new(options)
 	end
 
 	function self:TrackConnection(moduleName, connection)
-		if type(connection) ~= "table" or type(connection.Disconnect) ~= "function" then
+		if connection == nil or type(connection.Disconnect) ~= "function" then
 			return false, "invalid connection"
 		end
 		return add(moduleName, "connection", connection, function()
@@ -45,7 +45,7 @@ function CleanupManager.new(options)
 	end
 
 	function self:TrackInstance(moduleName, instance)
-		if type(instance) ~= "table" or type(instance.Destroy) ~= "function" then
+		if instance == nil or type(instance.Destroy) ~= "function" then
 			return false, "invalid instance"
 		end
 		return add(moduleName, "instance", instance, function()
@@ -65,7 +65,7 @@ function CleanupManager.new(options)
 	end
 
 	function self:RestoreProperty(moduleName, instance, property, originalValue)
-		if type(instance) ~= "table" then
+		if instance == nil then
 			return false, "invalid instance"
 		end
 		if type(property) ~= "string" or property == "" then
@@ -92,10 +92,15 @@ function CleanupManager.new(options)
 	end
 
 	function self:TrackSignal(moduleName, signal, callback)
-		if type(signal) ~= "table" or type(signal.Connect) ~= "function" then
+		if signal == nil or type(signal.Connect) ~= "function" then
 			return false, "invalid signal"
 		end
-		local connection = signal:Connect(callback)
+		local ok, connection = pcall(function()
+			return signal:Connect(callback)
+		end)
+		if not ok then
+			return false, "signal connection failed: " .. tostring(connection)
+		end
 		return self:TrackConnection(moduleName, connection)
 	end
 

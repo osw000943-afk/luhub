@@ -2,9 +2,9 @@
 
 ## Modular Development (Recommended)
 
-The canonical development format is multi-file. Load `Main.lua` as a
-`LocalScript` in Roblox Studio with Rojo, or run directly in a Luau
-environment with the appropriate global stubs.
+The canonical development format is multi-file. `Main.lua` is a ModuleScript;
+`StandaloneMain.lua` is the LocalScript entry point. The Rojo project maps both
+under the same `Luhub` folder so script-relative module paths remain valid.
 
 ## Single-File Bundle
 
@@ -20,6 +20,9 @@ embeds the modules in isolated cached factories, checks for dependency cycles,
 and writes `dist/BUILD_REPORT.md`. If `luau-compile` is installed, it also
 validates the generated bundle's Luau syntax. The original modular source is
 left unchanged by the build.
+
+`Build/build.lua` is a compatibility entry point that delegates to this
+canonical builder rather than generating a separate inline bundle.
 
 The PNGs in `Assets/Images/` are not executable source and cannot be embedded as
 Roblox image assets. Import them in Roblox Studio and use their published

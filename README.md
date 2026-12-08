@@ -109,7 +109,7 @@ Luhub/
 2. Import `Assets/Images/menu.png` and `Assets/Images/background.png` into Roblox Studio
 3. Publish each image to get `rbxassetid://` IDs
 4. Add the IDs to your configuration under `assets.menu` and `assets.background`
-5. Run `Main.lua` as a `LocalScript`
+5. Run `StandaloneMain.lua` as a `LocalScript`; keep `Main.lua` as a sibling `ModuleScript` with the `Core/`, `UI/`, `Modules/`, and `Data/` folders
 
 ## Build
 

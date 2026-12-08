@@ -76,6 +76,5 @@ local obj = { Value = 10 }
 cm:RestoreProperty("TestModule", obj, "Value", 99)
 check(obj.Value == 99, "restore property works")
 
-print("
-CLEANUP TESTS passed=" .. passed .. " failed=" .. failed)
+print("\nCLEANUP TESTS passed=" .. passed .. " failed=" .. failed)
 os.exit(failed > 0 and 1 or 0)

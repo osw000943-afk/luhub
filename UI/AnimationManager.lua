@@ -142,7 +142,7 @@ function AnimationManager.new(context)
 	end
 
 	function self:Tween(instance, properties, duration, onDone)
-		if self.destroyed or type(instance) ~= "table" or type(properties) ~= "table" then
+		if self.destroyed or instance == nil or type(properties) ~= "table" then
 			return false
 		end
 		self:Cancel(instance)
@@ -171,18 +171,19 @@ function AnimationManager.new(context)
 
 		local services = context.services or {}
 		local tweenService = services.TweenService
-		local canUseTweenService = type(tweenService) == "table"
+		local canUseTweenService = tweenService ~= nil
 			and type(tweenService.Create) == "function"
-			and type(TweenInfo) == "table"
+			and TweenInfo ~= nil
 			and type(TweenInfo.new) == "function"
 		if canUseTweenService then
 			local okInfo, tweenInfo = pcall(TweenInfo.new, duration)
 			if okInfo and tweenInfo ~= nil then
 				local okTween, tween = pcall(tweenService.Create, tweenService, instance, tweenInfo, properties)
-				if okTween and type(tween) == "table" then
+				if okTween and tween ~= nil then
 					record.tween = tween
-					if type(tween.Completed) == "table" and type(tween.Completed.Connect) == "function" then
-						local okConnect, connection = pcall(tween.Completed.Connect, tween.Completed, function()
+					local completed = tween.Completed
+					if completed ~= nil and type(completed.Connect) == "function" then
+						local okConnect, connection = pcall(completed.Connect, completed, function()
 							finish(record)
 						end)
 						if okConnect and connection ~= nil then
@@ -258,7 +259,7 @@ function AnimationManager.new(context)
 	end
 
 	function self:Slide(instance, from, to, duration, onDone)
-		if type(instance) ~= "table" then
+		if instance == nil then
 			return false
 		end
 		if from ~= nil then

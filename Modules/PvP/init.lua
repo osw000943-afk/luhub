@@ -149,7 +149,7 @@ end
 local function runSignal()
 	local services = state.context and state.context.services
 	local runService = services and services.RunService
-	if type(runService) ~= "table" then
+	if runService == nil then
 		return nil
 	end
 	return runService.Heartbeat or runService.RenderStepped or runService.Stepped

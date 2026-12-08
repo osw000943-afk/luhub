@@ -261,7 +261,7 @@ function PlayerData.new(context)
 		local ok, connection = pcall(function()
 			return moduleEvents:Connect(signal, callback)
 		end)
-		if ok and type(connection) == "table" and type(connection.Disconnect) == "function" then
+		if ok and connection ~= nil and type(connection.Disconnect) == "function" then
 			return connection
 		end
 		return nil

@@ -216,7 +216,7 @@ function LoadingScreen.new(context, parent)
 			return
 		end
 		destroyed = true
-		if type(root) == "table" and type(root.Destroy) == "function" then
+		if root ~= nil and type(root.Destroy) == "function" then
 			pcall(root.Destroy, root)
 		end
 	end

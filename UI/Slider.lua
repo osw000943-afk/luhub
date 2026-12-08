@@ -99,11 +99,11 @@ local function paint(instance, color, transparency)
 end
 
 local function connect(signal, callback)
-	if type(signal) ~= "table" or type(signal.Connect) ~= "function" then
+	if signal == nil or type(signal.Connect) ~= "function" then
 		return nil
 	end
 	local ok, connection = pcall(signal.Connect, signal, callback)
-	if ok and type(connection) == "table" and type(connection.Disconnect) == "function" then
+	if ok and connection ~= nil and type(connection.Disconnect) == "function" then
 		return connection
 	end
 	return nil
@@ -113,20 +113,29 @@ local function axis(value, name)
 	if type(value) == "number" then
 		return value
 	end
-	if type(value) ~= "table" then
+	if value == nil then
 		return nil
 	end
-	local component = value[name]
+	local ok, component = pcall(function()
+		return value[name]
+	end)
+	if not ok then
+		return nil
+	end
 	if type(component) == "number" then
 		return component
 	end
-	if type(component) == "table" then
-		if type(component.Offset) == "number" then
-			return component.Offset
-		end
-		if type(component.Scale) == "number" then
-			return component.Scale
-		end
+	local okOffset, offset = pcall(function()
+		return component.Offset
+	end)
+	if okOffset and type(offset) == "number" then
+		return offset
+	end
+	local okScale, scale = pcall(function()
+		return component.Scale
+	end)
+	if okScale and type(scale) == "number" then
+		return scale
 	end
 	return nil
 end
@@ -287,7 +296,7 @@ function Slider.new(parent, opts)
 				pcall(connection.Disconnect, connection)
 			end
 		end
-		if type(root) == "table" and type(root.Destroy) == "function" then
+		if root ~= nil and type(root.Destroy) == "function" then
 			pcall(root.Destroy, root)
 		end
 	end
@@ -307,7 +316,7 @@ function Slider.new(parent, opts)
 			else
 				ratio = position
 			end
-		elseif type(position) == "table" then
+		elseif position ~= nil then
 			local x = axis(position, "X")
 			if x == nil then
 				return
@@ -330,8 +339,9 @@ function Slider.new(parent, opts)
 		if destroyed then
 			return
 		end
-		if type(input) == "table" and input.Position ~= nil then
-			applyPosition(input.Position)
+		local position = read(input, "Position")
+		if position ~= nil then
+			applyPosition(position)
 			return
 		end
 		if input ~= nil then

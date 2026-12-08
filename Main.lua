@@ -49,6 +49,7 @@ Luhub.VERSION = VERSION
 
 function Luhub.buildUI(context)
 	local ui = {}
+	context.ui = ui
 
 	local theme = ThemeManager.new(context)
 	ui.theme = theme
@@ -88,7 +89,6 @@ function Luhub.buildUI(context)
 	window:SetTitle("Luhub")
 	window:SetVersion(VERSION)
 
-	context.ui = ui
 	return ui
 end
 
@@ -210,22 +210,35 @@ function Luhub.start(options)
 		Luhub.buildUI(context)
 
 		local window = context.ui.window
-		local player = services.LocalPlayer
-		if player ~= nil then
-			local ok, playerGui = pcall(function()
-				return player.PlayerGui
-			end)
-			if ok and playerGui ~= nil then
-				pcall(function()
-					window:Mount(playerGui)
-				end)
-			end
+		if window == nil then
+			error("UI startup failed: Window could not be created")
+		end
+		local player = services.LocalPlayer or (context.services and context.services.LocalPlayer)
+		if player == nil then
+			error("UI startup failed: LocalPlayer is unavailable; run from a LocalScript")
+		end
+		local ok, playerGui = pcall(function()
+			return player:FindFirstChildOfClass("PlayerGui") or player:WaitForChild("PlayerGui", 10)
+		end)
+		if not ok or playerGui == nil then
+			error("UI startup failed: PlayerGui is unavailable")
+		end
+		local mounted, mountError = window:Mount(playerGui)
+		if not mounted then
+			error("UI startup failed: " .. tostring(mountError))
 		end
 
-		window:Open()
+		if not window:Open() then
+			error("UI startup failed: Window could not be opened")
+		end
 
-		if type(context.ui.navigation.Select) == "function" then
-			pcall(context.ui.navigation.Select, context.ui.navigation, "dashboard")
+		local navigation = context.ui.navigation
+		if type(navigation) ~= "table" or type(navigation.Select) ~= "function" then
+			error("UI startup failed: Navigation could not be created")
+		end
+		local selected = navigation:Select("dashboard")
+		if not selected then
+			error("UI startup failed: dashboard navigation could not be selected")
 		end
 
 		if context.config and context.config.Get and context.config:Get("notifications.enabled") then

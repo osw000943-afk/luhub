@@ -198,7 +198,7 @@ function RecordBrowser.new(context, options)
 	assign(self.detailTitle, "Position", udim2(0, 12, 0, 10))
 	assign(self.detailTitle, "BackgroundTransparency", 1)
 	assign(self.detailTitle, "TextSize", 17)
-	assign(self.detailTitle, "TextXAlignment", "Left")
+	assign(self.detailTitle, "TextXAlignment", Enum.TextXAlignment.Left)
 	assign(self.detailTitle, "Text", "Select a record")
 	assign(self.detailTitle, "Parent", self.detailFrame)
 
@@ -208,8 +208,8 @@ function RecordBrowser.new(context, options)
 	assign(self.detailBody, "Position", udim2(0, 12, 0, 42))
 	assign(self.detailBody, "BackgroundTransparency", 1)
 	assign(self.detailBody, "TextSize", 13)
-	assign(self.detailBody, "TextXAlignment", "Left")
-	assign(self.detailBody, "TextYAlignment", "Top")
+	assign(self.detailBody, "TextXAlignment", Enum.TextXAlignment.Left)
+	assign(self.detailBody, "TextYAlignment", Enum.TextYAlignment.Top)
 	assign(self.detailBody, "TextWrapped", true)
 	assign(self.detailBody, "Text", options.emptyDetail or "Pick a record on the left to see fields.")
 	assign(self.detailBody, "Parent", self.detailFrame)
@@ -220,7 +220,7 @@ function RecordBrowser.new(context, options)
 	assign(self.statusLabel, "Position", udim2(0, 12, 1, -24))
 	assign(self.statusLabel, "BackgroundTransparency", 1)
 	assign(self.statusLabel, "TextSize", 12)
-	assign(self.statusLabel, "TextXAlignment", "Left")
+	assign(self.statusLabel, "TextXAlignment", Enum.TextXAlignment.Left)
 	assign(self.statusLabel, "Text", "")
 	assign(self.statusLabel, "Parent", self.detailFrame)
 
@@ -335,7 +335,7 @@ function RecordBrowser.new(context, options)
 				assign(button, "Position", udim2(0, 4, 0, (index - 1) * rowHeight + 4))
 				assign(button, "Parent", self.listFrame)
 				local signal = button.MouseButton1Click
-				if type(signal) == "table" and type(signal.Connect) == "function" then
+				if signal ~= nil and type(signal.Connect) == "function" then
 					local ok, connection = pcall(signal.Connect, signal, function()
 						self:Select(entry.id)
 					end)
@@ -448,7 +448,7 @@ function RecordBrowser.new(context, options)
 		call(self.search, "Destroy")
 		call(self.filter, "Destroy")
 		for _, instance in ipairs({ self.root, self.toolbar, self.listFrame, self.detailFrame, self.detailTitle, self.detailBody, self.statusLabel }) do
-			if type(instance) == "table" and type(instance.Destroy) == "function" then
+			if instance ~= nil and type(instance.Destroy) == "function" then
 				pcall(instance.Destroy, instance)
 			end
 		end

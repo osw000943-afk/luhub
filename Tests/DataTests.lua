@@ -35,6 +35,5 @@ local ids = {}
 for k in pairs(SeaData.entries) do table.insert(ids, k) end
 check(#ids >= 3, "three seas defined")
 check(SeaData.entries.first_sea.name == "First Sea", "first sea name correct")
-print("
-DATA TESTS passed=" .. passed .. " failed=" .. failed)
+print("\nDATA TESTS passed=" .. passed .. " failed=" .. failed)
 os.exit(failed > 0 and 1 or 0)

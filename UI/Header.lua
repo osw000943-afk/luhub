@@ -74,20 +74,17 @@ local function setProp(instance, property, value)
 end
 
 local function font(name)
-	if type(Enum) == "table" and type(Enum.Font) == "table" then
-		local value = Enum.Font[name]
-		if value ~= nil then
-			return value
-		end
-	end
-	return name
+	local ok, value = pcall(function()
+		return Enum.Font[name]
+	end)
+	return ok and value or nil
 end
 
 local function connectButton(button, callback)
 	local connections = {}
 	for _, name in ipairs({ "MouseButton1Click", "MouseButton1Down", "Activated" }) do
 		local signal = button and button[name]
-		if type(signal) == "table" and type(signal.Connect) == "function" then
+		if signal ~= nil and type(signal.Connect) == "function" then
 			local ok, connection = pcall(signal.Connect, signal, function()
 				pcall(callback)
 			end)
@@ -165,7 +162,12 @@ function Header.new(window, context)
 			setProp(self.logo, "BackgroundTransparency", 1)
 			setProp(self.logo, "Font", font("GothamBold"))
 			setProp(self.logo, "TextColor3", accent)
-			setProp(self.logo, "TextXAlignment", "Left")
+			local okAlignment, leftAlignment = pcall(function()
+				return Enum.TextXAlignment.Left
+			end)
+			if okAlignment then
+				setProp(self.logo, "TextXAlignment", leftAlignment)
+			end
 			setProp(self.logo, "Parent", self.frame)
 		end
 	end
@@ -180,7 +182,12 @@ function Header.new(window, context)
 		setProp(self.titleLabel, "BackgroundTransparency", 1)
 		setProp(self.titleLabel, "Font", font("GothamBold"))
 		setProp(self.titleLabel, "TextColor3", text)
-		setProp(self.titleLabel, "TextXAlignment", "Left")
+		local okTitleAlignment, titleAlignment = pcall(function()
+			return Enum.TextXAlignment.Left
+		end)
+		if okTitleAlignment then
+			setProp(self.titleLabel, "TextXAlignment", titleAlignment)
+		end
 		setProp(self.titleLabel, "Parent", self.frame)
 	end
 
@@ -194,7 +201,12 @@ function Header.new(window, context)
 		setProp(self.versionLabel, "BackgroundTransparency", 1)
 		setProp(self.versionLabel, "Font", font("Gotham"))
 		setProp(self.versionLabel, "TextColor3", secondary)
-		setProp(self.versionLabel, "TextXAlignment", "Left")
+		local okVersionAlignment, versionAlignment = pcall(function()
+			return Enum.TextXAlignment.Left
+		end)
+		if okVersionAlignment then
+			setProp(self.versionLabel, "TextXAlignment", versionAlignment)
+		end
 		setProp(self.versionLabel, "Parent", self.frame)
 	end
 

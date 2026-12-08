@@ -29,7 +29,7 @@ local SIGNAL_NAMES = {
 }
 
 local function getService(name)
-	if type(game) ~= "table" and typeof and typeof(game) ~= "Instance" then
+	if game == nil then
 		return nil
 	end
 	local ok, service = pcall(function()

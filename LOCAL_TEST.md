@@ -7,9 +7,17 @@ before deploying to a production experience.
 
 - Roblox Studio installed
 - The full `Luhub/` folder copied into your place
-- `StandaloneMain.lua` placed as a `LocalScript` under `StarterPlayer.StarterPlayerScripts`
+- `Luhub/StandaloneMain.lua` mapped as a `LocalScript` under
+  `StarterPlayer.StarterPlayerScripts.Luhub`, beside `Main.lua` and the module folders
 
 ## Test 1 — Menu Display (Priority 1)
+
+For an engine-backed startup smoke test, temporarily disable the `StandaloneMain`
+LocalScript and copy `Tests/StudioUIDemo.client.lua` into a `Tests` folder under
+the `Luhub` folder in `StarterPlayerScripts`. Press **Play**. The script starts
+the shared UI without enabling feature modules and asserts that the ScreenGui is
+parented to `PlayerGui`, enabled, and on the Dashboard tab. Keep only one entry
+script enabled to avoid creating duplicate windows.
 
 ### Steps
 1. Open your place in Roblox Studio

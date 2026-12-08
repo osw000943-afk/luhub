@@ -62,19 +62,16 @@ local function setProp(instance, property, value)
 end
 
 local function font(name)
-	if type(Enum) == "table" and type(Enum.Font) == "table" then
-		local value = Enum.Font[name]
-		if value ~= nil then
-			return value
-		end
-	end
-	return name
+	local ok, value = pcall(function()
+		return Enum.Font[name]
+	end)
+	return ok and value or nil
 end
 
 local function connect(button, callback)
 	for _, name in ipairs({ "MouseButton1Click", "MouseButton1Down", "Activated" }) do
 		local signal = button and button[name]
-		if type(signal) == "table" and type(signal.Connect) == "function" then
+		if signal ~= nil and type(signal.Connect) == "function" then
 			local ok, connection = pcall(signal.Connect, signal, function()
 				pcall(callback)
 			end)
@@ -118,7 +115,12 @@ function Sidebar.new(window, context)
 		setProp(self.frame, "BorderSizePixel", 0)
 		setProp(self.frame, "ScrollBarThickness", 4)
 		setProp(self.frame, "ScrollBarImageTransparency", 0.4)
-		setProp(self.frame, "ScrollingDirection", "Y")
+		local okDirection, scrollingDirection = pcall(function()
+			return Enum.ScrollingDirection.Y
+		end)
+		if okDirection then
+			setProp(self.frame, "ScrollingDirection", scrollingDirection)
+		end
 		setProp(self.frame, "CanvasSize", udim2(0, 0, 0, 0))
 		local listPadding = track(create("UIPadding"))
 		if listPadding then
@@ -191,7 +193,12 @@ function Sidebar.new(window, context)
 			setProp(item.button, "TextColor3", themeColor(context, "Text", rgb(0.95, 0.94, 0.98)))
 			setProp(item.button, "BorderSizePixel", 0)
 			setProp(item.button, "Font", font("Gotham"))
-			setProp(item.button, "TextXAlignment", "Left")
+			local okAlignment, leftAlignment = pcall(function()
+				return Enum.TextXAlignment.Left
+			end)
+			if okAlignment then
+				setProp(item.button, "TextXAlignment", leftAlignment)
+			end
 			setProp(item.button, "Parent", self.frame)
 			item.indicator = track(create("Frame"))
 			if item.indicator then

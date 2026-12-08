@@ -175,7 +175,7 @@ function CleanupManager.new(options)
 	end
 
 	function self:TrackConnection(moduleName, connection)
-		if type(connection) ~= "table" or type(connection.Disconnect) ~= "function" then
+		if connection == nil or type(connection.Disconnect) ~= "function" then
 			return false, "invalid connection"
 		end
 		return add(moduleName, "connection", connection, function()
@@ -184,7 +184,7 @@ function CleanupManager.new(options)
 	end
 
 	function self:TrackInstance(moduleName, instance)
-		if type(instance) ~= "table" or type(instance.Destroy) ~= "function" then
+		if instance == nil or type(instance.Destroy) ~= "function" then
 			return false, "invalid instance"
 		end
 		return add(moduleName, "instance", instance, function()
@@ -204,7 +204,7 @@ function CleanupManager.new(options)
 	end
 
 	function self:RestoreProperty(moduleName, instance, property, originalValue)
-		if type(instance) ~= "table" then
+		if instance == nil then
 			return false, "invalid instance"
 		end
 		if type(property) ~= "string" or property == "" then
@@ -231,10 +231,15 @@ function CleanupManager.new(options)
 	end
 
 	function self:TrackSignal(moduleName, signal, callback)
-		if type(signal) ~= "table" or type(signal.Connect) ~= "function" then
+		if signal == nil or type(signal.Connect) ~= "function" then
 			return false, "invalid signal"
 		end
-		local connection = signal:Connect(callback)
+		local ok, connection = pcall(function()
+			return signal:Connect(callback)
+		end)
+		if not ok then
+			return false, "signal connection failed: " .. tostring(connection)
+		end
 		return self:TrackConnection(moduleName, connection)
 	end
 
@@ -1093,7 +1098,7 @@ function EventManager.new(options)
 		if type(moduleName) ~= "string" or moduleName == "" then
 			return nil, "moduleName must be a non-empty string"
 		end
-		if type(signal) ~= "table" or type(signal.Connect) ~= "function" then
+		if signal == nil or type(signal.Connect) ~= "function" then
 			return nil, "signal must implement Connect"
 		end
 		if type(callback) ~= "function" then
@@ -1123,7 +1128,7 @@ function EventManager.new(options)
 		if not ok then
 			return nil, "connect failed: " .. tostring(err)
 		end
-		if type(connection) ~= "table" or type(connection.Disconnect) ~= "function" then
+		if connection == nil or type(connection.Disconnect) ~= "function" then
 			return nil, "connect returned an invalid connection"
 		end
 
@@ -1146,7 +1151,14 @@ function EventManager.new(options)
 				return self:_remove(record)
 			end,
 			_record = record,
-		}, { __index = connection })
+		}, {
+			__index = function(_, key)
+				local ok, value = pcall(function()
+					return connection[key]
+				end)
+				return ok and value or nil
+			end,
+		})
 	end
 
 	function self:_remove(record)
@@ -1228,7 +1240,7 @@ function EventManager.new(options)
 	end
 
 	function self:Emit(signal, ...)
-		if type(signal) ~= "table" or type(signal.Fire) ~= "function" then
+		if signal == nil or type(signal.Fire) ~= "function" then
 			return false
 		end
 		local ok, err = pcall(signal.Fire, signal, ...)
@@ -2208,7 +2220,7 @@ local SIGNAL_NAMES = {
 }
 
 local function getService(name)
-	if type(game) ~= "table" and typeof and typeof(game) ~= "Instance" then
+	if game == nil then
 		return nil
 	end
 	local ok, service = pcall(function()
@@ -3544,7 +3556,7 @@ function PlayerData.new(context)
 		local ok, connection = pcall(function()
 			return moduleEvents:Connect(signal, callback)
 		end)
-		if ok and type(connection) == "table" and type(connection.Disconnect) == "function" then
+		if ok and connection ~= nil and type(connection.Disconnect) == "function" then
 			return connection
 		end
 		return nil
@@ -5907,8 +5919,8 @@ local function connectSignals()
 	end
 	local services = context.services
 	local runService = type(services) == "table" and services.RunService or nil
-	local stepped = type(runService) == "table" and runService.Stepped or nil
-	if type(stepped) == "table" and type(stepped.Connect) == "function" then
+	local stepped = runService ~= nil and runService.Stepped or nil
+	if stepped ~= nil and type(stepped.Connect) == "function" then
 		local callback = function()
 			if not enabled then
 				return
@@ -5942,7 +5954,7 @@ local function connectSignals()
 					update()
 				end
 			end)
-			if ok and type(connection) == "table" and type(connection.Disconnect) == "function" then
+			if ok and connection ~= nil and type(connection.Disconnect) == "function" then
 				local cleanup = context.cleanup
 				if type(cleanup) == "table" and type(cleanup.TrackConnection) == "function" then
 					pcall(cleanup.TrackConnection, cleanup, moduleName, connection)
@@ -7406,11 +7418,11 @@ local function paint(instance, color, transparency)
 end
 
 local function connect(signal, callback)
-	if type(signal) ~= "table" or type(signal.Connect) ~= "function" then
+	if signal == nil or type(signal.Connect) ~= "function" then
 		return nil
 	end
 	local ok, connection = pcall(signal.Connect, signal, callback)
-	if ok and type(connection) == "table" and type(connection.Disconnect) == "function" then
+	if ok and connection ~= nil and type(connection.Disconnect) == "function" then
 		return connection
 	end
 	return nil
@@ -7420,20 +7432,29 @@ local function axis(value, name)
 	if type(value) == "number" then
 		return value
 	end
-	if type(value) ~= "table" then
+	if value == nil then
 		return nil
 	end
-	local component = value[name]
+	local ok, component = pcall(function()
+		return value[name]
+	end)
+	if not ok then
+		return nil
+	end
 	if type(component) == "number" then
 		return component
 	end
-	if type(component) == "table" then
-		if type(component.Offset) == "number" then
-			return component.Offset
-		end
-		if type(component.Scale) == "number" then
-			return component.Scale
-		end
+	local okOffset, offset = pcall(function()
+		return component.Offset
+	end)
+	if okOffset and type(offset) == "number" then
+		return offset
+	end
+	local okScale, scale = pcall(function()
+		return component.Scale
+	end)
+	if okScale and type(scale) == "number" then
+		return scale
 	end
 	return nil
 end
@@ -7594,7 +7615,7 @@ function Slider.new(parent, opts)
 				pcall(connection.Disconnect, connection)
 			end
 		end
-		if type(root) == "table" and type(root.Destroy) == "function" then
+		if root ~= nil and type(root.Destroy) == "function" then
 			pcall(root.Destroy, root)
 		end
 	end
@@ -7614,7 +7635,7 @@ function Slider.new(parent, opts)
 			else
 				ratio = position
 			end
-		elseif type(position) == "table" then
+		elseif position ~= nil then
 			local x = axis(position, "X")
 			if x == nil then
 				return
@@ -7637,8 +7658,9 @@ function Slider.new(parent, opts)
 		if destroyed then
 			return
 		end
-		if type(input) == "table" and input.Position ~= nil then
-			applyPosition(input.Position)
+		local position = read(input, "Position")
+		if position ~= nil then
+			applyPosition(position)
 			return
 		end
 		if input ~= nil then
@@ -7791,11 +7813,11 @@ local function read(instance, property)
 end
 
 local function connect(signal, callback)
-	if type(signal) ~= "table" or type(signal.Connect) ~= "function" then
+	if signal == nil or type(signal.Connect) ~= "function" then
 		return nil
 	end
 	local ok, connection = pcall(signal.Connect, signal, callback)
-	if ok and type(connection) == "table" and type(connection.Disconnect) == "function" then
+	if ok and connection ~= nil and type(connection.Disconnect) == "function" then
 		return connection
 	end
 	return nil
@@ -7909,7 +7931,7 @@ function Toggle.new(parent, opts)
 				pcall(connection.Disconnect, connection)
 			end
 		end
-		if type(root) == "table" and type(root.Destroy) == "function" then
+		if root ~= nil and type(root.Destroy) == "function" then
 			pcall(root.Destroy, root)
 		end
 	end
@@ -10020,11 +10042,11 @@ local function paint(instance, color, transparency)
 end
 
 local function connect(signal, callback)
-	if type(signal) ~= "table" or type(signal.Connect) ~= "function" then
+	if signal == nil or type(signal.Connect) ~= "function" then
 		return nil
 	end
 	local ok, connection = pcall(signal.Connect, signal, callback)
-	if ok and type(connection) == "table" and type(connection.Disconnect) == "function" then
+	if ok and connection ~= nil and type(connection.Disconnect) == "function" then
 		return connection
 	end
 	return nil
@@ -10205,7 +10227,7 @@ function Dropdown.new(parent, opts)
 		table.clear(connections)
 		table.clear(itemConnections)
 		table.clear(itemButtons)
-		if type(root) == "table" and type(root.Destroy) == "function" then
+		if root ~= nil and type(root.Destroy) == "function" then
 			pcall(root.Destroy, root)
 		end
 	end
@@ -10347,11 +10369,11 @@ local function paint(instance, color, transparency)
 end
 
 local function connect(signal, callback)
-	if type(signal) ~= "table" or type(signal.Connect) ~= "function" then
+	if signal == nil or type(signal.Connect) ~= "function" then
 		return nil
 	end
 	local ok, connection = pcall(signal.Connect, signal, callback)
-	if ok and type(connection) == "table" and type(connection.Disconnect) == "function" then
+	if ok and connection ~= nil and type(connection.Disconnect) == "function" then
 		return connection
 	end
 	return nil
@@ -10445,7 +10467,7 @@ function SearchBar.new(parent, opts)
 				pcall(connection.Disconnect, connection)
 			end
 		end
-		if type(root) == "table" and type(root.Destroy) == "function" then
+		if root ~= nil and type(root.Destroy) == "function" then
 			pcall(root.Destroy, root)
 		end
 	end
@@ -11123,8 +11145,8 @@ local function connectSignals()
 	end
 	local services = context.services
 	local runService = type(services) == "table" and services.RunService or nil
-	local stepped = type(runService) == "table" and runService.Stepped or nil
-	if type(stepped) == "table" and type(stepped.Connect) == "function" then
+	local stepped = runService ~= nil and runService.Stepped or nil
+	if stepped ~= nil and type(stepped.Connect) == "function" then
 		local callback = function()
 			if not enabled or configValue("farm.autoRefresh") ~= true then
 				return
@@ -11153,7 +11175,7 @@ local function connectSignals()
 	local config = context.config
 	if type(config) == "table" and type(config.Subscribe) == "function" then
 		local ok, connection = pcall(config.Subscribe, config, "farm", onConfigChanged)
-		if ok and type(connection) == "table" and type(connection.Disconnect) == "function" then
+		if ok and connection ~= nil and type(connection.Disconnect) == "function" then
 			configConnection = connection
 			if type(context.cleanup) == "table" and type(context.cleanup.TrackConnection) == "function" then
 				pcall(context.cleanup.TrackConnection, context.cleanup, moduleName, connection)
@@ -11482,7 +11504,7 @@ function RecordBrowser.new(context, options)
 	assign(self.detailTitle, "Position", udim2(0, 12, 0, 10))
 	assign(self.detailTitle, "BackgroundTransparency", 1)
 	assign(self.detailTitle, "TextSize", 17)
-	assign(self.detailTitle, "TextXAlignment", "Left")
+	assign(self.detailTitle, "TextXAlignment", Enum.TextXAlignment.Left)
 	assign(self.detailTitle, "Text", "Select a record")
 	assign(self.detailTitle, "Parent", self.detailFrame)
 
@@ -11492,8 +11514,8 @@ function RecordBrowser.new(context, options)
 	assign(self.detailBody, "Position", udim2(0, 12, 0, 42))
 	assign(self.detailBody, "BackgroundTransparency", 1)
 	assign(self.detailBody, "TextSize", 13)
-	assign(self.detailBody, "TextXAlignment", "Left")
-	assign(self.detailBody, "TextYAlignment", "Top")
+	assign(self.detailBody, "TextXAlignment", Enum.TextXAlignment.Left)
+	assign(self.detailBody, "TextYAlignment", Enum.TextYAlignment.Top)
 	assign(self.detailBody, "TextWrapped", true)
 	assign(self.detailBody, "Text", options.emptyDetail or "Pick a record on the left to see fields.")
 	assign(self.detailBody, "Parent", self.detailFrame)
@@ -11504,7 +11526,7 @@ function RecordBrowser.new(context, options)
 	assign(self.statusLabel, "Position", udim2(0, 12, 1, -24))
 	assign(self.statusLabel, "BackgroundTransparency", 1)
 	assign(self.statusLabel, "TextSize", 12)
-	assign(self.statusLabel, "TextXAlignment", "Left")
+	assign(self.statusLabel, "TextXAlignment", Enum.TextXAlignment.Left)
 	assign(self.statusLabel, "Text", "")
 	assign(self.statusLabel, "Parent", self.detailFrame)
 
@@ -11619,7 +11641,7 @@ function RecordBrowser.new(context, options)
 				assign(button, "Position", udim2(0, 4, 0, (index - 1) * rowHeight + 4))
 				assign(button, "Parent", self.listFrame)
 				local signal = button.MouseButton1Click
-				if type(signal) == "table" and type(signal.Connect) == "function" then
+				if signal ~= nil and type(signal.Connect) == "function" then
 					local ok, connection = pcall(signal.Connect, signal, function()
 						self:Select(entry.id)
 					end)
@@ -11732,7 +11754,7 @@ function RecordBrowser.new(context, options)
 		call(self.search, "Destroy")
 		call(self.filter, "Destroy")
 		for _, instance in ipairs({ self.root, self.toolbar, self.listFrame, self.detailFrame, self.detailTitle, self.detailBody, self.statusLabel }) do
-			if type(instance) == "table" and type(instance.Destroy) == "function" then
+			if instance ~= nil and type(instance.Destroy) == "function" then
 				pcall(instance.Destroy, instance)
 			end
 		end
@@ -14446,7 +14468,7 @@ end
 local function runSignal()
 	local services = state.context and state.context.services
 	local runService = services and services.RunService
-	if type(runService) ~= "table" then
+	if runService == nil then
 		return nil
 	end
 	return runService.Heartbeat or runService.RenderStepped or runService.Stepped
@@ -17744,7 +17766,7 @@ local function newButton(parent, text, name, onClick)
 		TextSize = 13,
 	}, parent)
 	local callback = onClick
-	if button ~= nil and type(button.MouseButton1Click) == "table" then
+	if button ~= nil and button.MouseButton1Click ~= nil then
 		pcall(function()
 			button.MouseButton1Click:Connect(function()
 				if callback then
@@ -19035,7 +19057,7 @@ function AnimationManager.new(context)
 	end
 
 	function self:Tween(instance, properties, duration, onDone)
-		if self.destroyed or type(instance) ~= "table" or type(properties) ~= "table" then
+		if self.destroyed or instance == nil or type(properties) ~= "table" then
 			return false
 		end
 		self:Cancel(instance)
@@ -19064,18 +19086,19 @@ function AnimationManager.new(context)
 
 		local services = context.services or {}
 		local tweenService = services.TweenService
-		local canUseTweenService = type(tweenService) == "table"
+		local canUseTweenService = tweenService ~= nil
 			and type(tweenService.Create) == "function"
-			and type(TweenInfo) == "table"
+			and TweenInfo ~= nil
 			and type(TweenInfo.new) == "function"
 		if canUseTweenService then
 			local okInfo, tweenInfo = pcall(TweenInfo.new, duration)
 			if okInfo and tweenInfo ~= nil then
 				local okTween, tween = pcall(tweenService.Create, tweenService, instance, tweenInfo, properties)
-				if okTween and type(tween) == "table" then
+				if okTween and tween ~= nil then
 					record.tween = tween
-					if type(tween.Completed) == "table" and type(tween.Completed.Connect) == "function" then
-						local okConnect, connection = pcall(tween.Completed.Connect, tween.Completed, function()
+					local completed = tween.Completed
+					if completed ~= nil and type(completed.Connect) == "function" then
+						local okConnect, connection = pcall(completed.Connect, completed, function()
 							finish(record)
 						end)
 						if okConnect and connection ~= nil then
@@ -19151,7 +19174,7 @@ function AnimationManager.new(context)
 	end
 
 	function self:Slide(instance, from, to, duration, onDone)
-		if type(instance) ~= "table" then
+		if instance == nil then
 			return false
 		end
 		if from ~= nil then
@@ -19315,11 +19338,11 @@ local function listLayout(instance, padding)
 end
 
 local function connect(signal, callback)
-	if type(signal) ~= "table" or type(signal.Connect) ~= "function" then
+	if signal == nil or type(signal.Connect) ~= "function" then
 		return nil
 	end
 	local ok, connection = pcall(signal.Connect, signal, callback)
-	if ok and type(connection) == "table" and type(connection.Disconnect) == "function" then
+	if ok and connection ~= nil and type(connection.Disconnect) == "function" then
 		return connection
 	end
 	return nil
@@ -19385,7 +19408,7 @@ local function baseObject(context, name, root, textTarget)
 				pcall(connection.Disconnect, connection)
 			end
 		end
-		if type(root) == "table" and type(root.Destroy) == "function" then
+		if root ~= nil and type(root.Destroy) == "function" then
 			pcall(root.Destroy, root)
 		end
 	end
@@ -20014,7 +20037,7 @@ function LoadingScreen.new(context, parent)
 			return
 		end
 		destroyed = true
-		if type(root) == "table" and type(root.Destroy) == "function" then
+		if root ~= nil and type(root.Destroy) == "function" then
 			pcall(root.Destroy, root)
 		end
 	end
@@ -20055,15 +20078,23 @@ local function configGet(context, path, fallback)
 end
 
 local function readSize(source, names)
-	if type(source) ~= "table" then
+	if source == nil then
 		return nil
 	end
 	for _, name in ipairs(names) do
 		local ok, value = pcall(function()
 			return source[name]
 		end)
-		if ok and value ~= nil and type(value.X) == "number" and type(value.Y) == "number" then
-			return value
+		if ok and value ~= nil then
+			local okX, x = pcall(function()
+				return value.X
+			end)
+			local okY, y = pcall(function()
+				return value.Y
+			end)
+			if okX and okY and type(x) == "number" and type(y) == "number" then
+				return { X = x, Y = y }
+			end
 		end
 	end
 	return nil
@@ -20075,7 +20106,7 @@ local function readViewport(context)
 		return nil
 	end
 	local workspaceService = services.workspace
-	if type(workspaceService) == "table" then
+	if workspaceService ~= nil then
 		local ok, camera = pcall(function()
 			return workspaceService.CurrentCamera
 		end)
@@ -20086,12 +20117,12 @@ local function readViewport(context)
 			end
 		end
 	end
-	return readSize(services.GuiService, { "ViewportSize", "ScreenSize" }), nil
+	return nil, nil
 end
 
 local function touchEnabled(context)
 	local services = context and context.services
-	if type(services) ~= "table" or type(services.UserInputService) ~= "table" then
+	if type(services) ~= "table" or services.UserInputService == nil then
 		return false
 	end
 	local ok, value = pcall(function()
@@ -20116,6 +20147,7 @@ function MobileAdapter.new(context)
 	self.height = 0
 	self.scale = tonumber(configGet(context, "ui.scale", 1)) or 1
 	self.connection = nil
+	self.workspaceConnection = nil
 	self.destroyed = false
 
 	function self:Update()
@@ -20200,14 +20232,45 @@ function MobileAdapter.new(context)
 
 	self:Update()
 
-	if self.camera and type(self.camera.GetPropertyChangedSignal) == "function" then
-		local ok, signal = pcall(self.camera.GetPropertyChangedSignal, self.camera, "ViewportSize")
+	local observedCamera
+	local function bindCamera(camera)
+		if observedCamera == camera then
+			return
+		end
+		observedCamera = camera
+		if self.connection and type(self.connection.Disconnect) == "function" then
+			pcall(self.connection.Disconnect, self.connection)
+		end
+		self.connection = nil
+		if camera and type(camera.GetPropertyChangedSignal) == "function" then
+			local ok, signal = pcall(camera.GetPropertyChangedSignal, camera, "ViewportSize")
+			if ok and signal ~= nil and type(signal.Connect) == "function" then
+				local okConnect, connection = pcall(signal.Connect, signal, function()
+					self:Update()
+				end)
+				if okConnect and connection ~= nil then
+					self.connection = connection
+					local cleanup = context.cleanup
+					if type(cleanup) == "table" and type(cleanup.TrackConnection) == "function" then
+						pcall(cleanup.TrackConnection, cleanup, "UI", connection)
+					end
+				end
+			end
+		end
+	end
+
+	bindCamera(self.camera)
+	local workspaceService = context.services and context.services.workspace
+	if workspaceService and type(workspaceService.GetPropertyChangedSignal) == "function" then
+		local ok, signal = pcall(workspaceService.GetPropertyChangedSignal, workspaceService, "CurrentCamera")
 		if ok and signal ~= nil and type(signal.Connect) == "function" then
 			local okConnect, connection = pcall(signal.Connect, signal, function()
+				local _, camera = readViewport(context)
+				bindCamera(camera)
 				self:Update()
 			end)
 			if okConnect and connection ~= nil then
-				self.connection = connection
+				self.workspaceConnection = connection
 				local cleanup = context.cleanup
 				if type(cleanup) == "table" and type(cleanup.TrackConnection) == "function" then
 					pcall(cleanup.TrackConnection, cleanup, "UI", connection)
@@ -20221,7 +20284,11 @@ function MobileAdapter.new(context)
 		if self.connection and type(self.connection.Disconnect) == "function" then
 			pcall(self.connection.Disconnect)
 		end
+		if self.workspaceConnection and type(self.workspaceConnection.Disconnect) == "function" then
+			pcall(self.workspaceConnection.Disconnect)
+		end
 		self.connection = nil
+		self.workspaceConnection = nil
 		self.listeners = {}
 		self.context = nil
 	end
@@ -20340,11 +20407,11 @@ local function paint(instance, color, transparency)
 end
 
 local function connect(signal, callback)
-	if type(signal) ~= "table" or type(signal.Connect) ~= "function" then
+	if signal == nil or type(signal.Connect) ~= "function" then
 		return nil
 	end
 	local ok, connection = pcall(signal.Connect, signal, callback)
-	if ok and type(connection) == "table" and type(connection.Disconnect) == "function" then
+	if ok and connection ~= nil and type(connection.Disconnect) == "function" then
 		return connection
 	end
 	return nil
@@ -20468,7 +20535,7 @@ function Modal.new(parent, opts)
 				pcall(connection.Disconnect, connection)
 			end
 		end
-		if type(root) == "table" and type(root.Destroy) == "function" then
+		if root ~= nil and type(root.Destroy) == "function" then
 			pcall(root.Destroy, root)
 		end
 	end
@@ -20584,19 +20651,16 @@ local function setProp(instance, property, value)
 end
 
 local function font(name)
-	if type(Enum) == "table" and type(Enum.Font) == "table" then
-		local value = Enum.Font[name]
-		if value ~= nil then
-			return value
-		end
-	end
-	return name
+	local ok, value = pcall(function()
+		return Enum.Font[name]
+	end)
+	return ok and value or nil
 end
 
 local function connect(button, callback)
 	for _, name in ipairs({ "MouseButton1Click", "MouseButton1Down", "Activated" }) do
 		local signal = button and button[name]
-		if type(signal) == "table" and type(signal.Connect) == "function" then
+		if signal ~= nil and type(signal.Connect) == "function" then
 			local ok, connection = pcall(signal.Connect, signal, function()
 				pcall(callback)
 			end)
@@ -20640,7 +20704,12 @@ function Sidebar.new(window, context)
 		setProp(self.frame, "BorderSizePixel", 0)
 		setProp(self.frame, "ScrollBarThickness", 4)
 		setProp(self.frame, "ScrollBarImageTransparency", 0.4)
-		setProp(self.frame, "ScrollingDirection", "Y")
+		local okDirection, scrollingDirection = pcall(function()
+			return Enum.ScrollingDirection.Y
+		end)
+		if okDirection then
+			setProp(self.frame, "ScrollingDirection", scrollingDirection)
+		end
 		setProp(self.frame, "CanvasSize", udim2(0, 0, 0, 0))
 		local listPadding = track(create("UIPadding"))
 		if listPadding then
@@ -20713,7 +20782,12 @@ function Sidebar.new(window, context)
 			setProp(item.button, "TextColor3", themeColor(context, "Text", rgb(0.95, 0.94, 0.98)))
 			setProp(item.button, "BorderSizePixel", 0)
 			setProp(item.button, "Font", font("Gotham"))
-			setProp(item.button, "TextXAlignment", "Left")
+			local okAlignment, leftAlignment = pcall(function()
+				return Enum.TextXAlignment.Left
+			end)
+			if okAlignment then
+				setProp(item.button, "TextXAlignment", leftAlignment)
+			end
 			setProp(item.button, "Parent", self.frame)
 			item.indicator = track(create("Frame"))
 			if item.indicator then
@@ -21137,11 +21211,11 @@ local function paint(instance, color, transparency)
 end
 
 local function connect(signal, callback)
-	if type(signal) ~= "table" or type(signal.Connect) ~= "function" then
+	if signal == nil or type(signal.Connect) ~= "function" then
 		return nil
 	end
 	local ok, connection = pcall(signal.Connect, signal, callback)
-	if ok and type(connection) == "table" and type(connection.Disconnect) == "function" then
+	if ok and connection ~= nil and type(connection.Disconnect) == "function" then
 		return connection
 	end
 	return nil
@@ -21216,7 +21290,7 @@ function Toast.new(context, parent)
 				pcall(connection.Disconnect, connection)
 			end
 		end
-		if type(record.frame) == "table" and type(record.frame.Destroy) == "function" then
+		if record.frame ~= nil and type(record.frame.Destroy) == "function" then
 			pcall(record.frame.Destroy, record.frame)
 		end
 		relayout()
@@ -21390,7 +21464,7 @@ function Toast.new(context, parent)
 		for id in pairs(self.items) do
 			removeItem(id)
 		end
-		if type(root) == "table" and type(root.Destroy) == "function" then
+		if root ~= nil and type(root.Destroy) == "function" then
 			pcall(root.Destroy, root)
 		end
 	end
@@ -21490,20 +21564,17 @@ local function setProp(instance, property, value)
 end
 
 local function font(name)
-	if type(Enum) == "table" and type(Enum.Font) == "table" then
-		local value = Enum.Font[name]
-		if value ~= nil then
-			return value
-		end
-	end
-	return name
+	local ok, value = pcall(function()
+		return Enum.Font[name]
+	end)
+	return ok and value or nil
 end
 
 local function connectButton(button, callback)
 	local connections = {}
 	for _, name in ipairs({ "MouseButton1Click", "MouseButton1Down", "Activated" }) do
 		local signal = button and button[name]
-		if type(signal) == "table" and type(signal.Connect) == "function" then
+		if signal ~= nil and type(signal.Connect) == "function" then
 			local ok, connection = pcall(signal.Connect, signal, function()
 				pcall(callback)
 			end)
@@ -21581,7 +21652,12 @@ function Header.new(window, context)
 			setProp(self.logo, "BackgroundTransparency", 1)
 			setProp(self.logo, "Font", font("GothamBold"))
 			setProp(self.logo, "TextColor3", accent)
-			setProp(self.logo, "TextXAlignment", "Left")
+			local okAlignment, leftAlignment = pcall(function()
+				return Enum.TextXAlignment.Left
+			end)
+			if okAlignment then
+				setProp(self.logo, "TextXAlignment", leftAlignment)
+			end
 			setProp(self.logo, "Parent", self.frame)
 		end
 	end
@@ -21596,7 +21672,12 @@ function Header.new(window, context)
 		setProp(self.titleLabel, "BackgroundTransparency", 1)
 		setProp(self.titleLabel, "Font", font("GothamBold"))
 		setProp(self.titleLabel, "TextColor3", text)
-		setProp(self.titleLabel, "TextXAlignment", "Left")
+		local okTitleAlignment, titleAlignment = pcall(function()
+			return Enum.TextXAlignment.Left
+		end)
+		if okTitleAlignment then
+			setProp(self.titleLabel, "TextXAlignment", titleAlignment)
+		end
 		setProp(self.titleLabel, "Parent", self.frame)
 	end
 
@@ -21610,7 +21691,12 @@ function Header.new(window, context)
 		setProp(self.versionLabel, "BackgroundTransparency", 1)
 		setProp(self.versionLabel, "Font", font("Gotham"))
 		setProp(self.versionLabel, "TextColor3", secondary)
-		setProp(self.versionLabel, "TextXAlignment", "Left")
+		local okVersionAlignment, versionAlignment = pcall(function()
+			return Enum.TextXAlignment.Left
+		end)
+		if okVersionAlignment then
+			setProp(self.versionLabel, "TextXAlignment", versionAlignment)
+		end
 		setProp(self.versionLabel, "Parent", self.frame)
 	end
 
@@ -21803,13 +21889,10 @@ local function getProp(instance, property)
 end
 
 local function enumValue(groupName, name)
-	if type(Enum) == "table" and type(Enum[groupName]) == "table" then
-		local value = Enum[groupName][name]
-		if value ~= nil then
-			return value
-		end
-	end
-	return name
+	local ok, value = pcall(function()
+		return Enum[groupName][name]
+	end)
+	return ok and value or nil
 end
 
 local function readPart(value, path, fallback)
@@ -21857,7 +21940,7 @@ function Window.new(context)
 	end
 
 	local function connect(signal, callback)
-		if type(signal) ~= "table" or type(signal.Connect) ~= "function" then
+		if signal == nil or type(signal.Connect) ~= "function" then
 			return nil
 		end
 		local ok, connection = pcall(signal.Connect, signal, callback)
@@ -21904,6 +21987,16 @@ function Window.new(context)
 		end
 		self.width = math.floor((portrait and 420 or 900) * scale)
 		self.height = math.floor((portrait and 640 or 560) * scale)
+		if type(mobile) == "table" then
+			local viewportWidth = tonumber(mobile.width)
+			local viewportHeight = tonumber(mobile.height)
+			if viewportWidth and viewportWidth > 0 then
+				self.width = math.min(self.width, math.max(1, math.floor(viewportWidth - 32)))
+			end
+			if viewportHeight and viewportHeight > 0 then
+				self.height = math.min(self.height, math.max(1, math.floor(viewportHeight - 32)))
+			end
+		end
 		local sidebarWidth = math.floor((portrait and 150 or 200) * scale)
 		local headerHeight = math.floor(56 * scale)
 		local mainHeight = self.minimized and headerHeight or self.height
@@ -21927,7 +22020,7 @@ function Window.new(context)
 
 	function self:Mount(parent)
 		if self.destroyed then
-			return self
+			return false, "window has been destroyed"
 		end
 		if parent == nil then
 			local services = context.services
@@ -21941,10 +22034,19 @@ function Window.new(context)
 				end
 			end
 		end
-		if parent ~= nil then
-			setProp(self.screenGui, "Parent", parent)
+		if self.screenGui == nil then
+			return false, "ScreenGui could not be created"
 		end
-		return self
+		if parent == nil then
+			return false, "PlayerGui parent is unavailable"
+		end
+		local ok, err = pcall(function()
+			self.screenGui.Parent = parent
+		end)
+		if not ok then
+			return false, "could not mount ScreenGui: " .. tostring(err)
+		end
+		return true
 	end
 
 	function self:GetScreenGui()
@@ -22083,7 +22185,11 @@ function Window.new(context)
 		setProp(self.screenGui, "Name", "Luhub")
 		setProp(self.screenGui, "ResetOnSpawn", false)
 		setProp(self.screenGui, "IgnoreGuiInset", true)
-		setProp(self.screenGui, "ZIndex", 1)
+		setProp(self.screenGui, "DisplayOrder", 10)
+		local zIndexBehavior = enumValue("ZIndexBehavior", "Sibling")
+		if zIndexBehavior ~= nil then
+			setProp(self.screenGui, "ZIndexBehavior", zIndexBehavior)
+		end
 	end
 
 	self.mainFrame = track(create("Frame"))
@@ -22157,7 +22263,7 @@ function Window.new(context)
 			self:Close()
 			local notifications = context.notifications
 			if type(notifications) == "table" and type(notifications.Info) == "function" then
-				pcall(notifications.Info, notifications, "Luhub hidden", "The interface is hidden. Use the executor to reopen Luhub.")
+				pcall(notifications.Info, notifications, "Luhub hidden", "The interface is hidden.")
 			end
 			local candidates = {
 				context.onClose,
@@ -22185,7 +22291,7 @@ function Window.new(context)
 	local headerHasInput = false
 	if headerFrame ~= nil then
 		local signal = headerFrame.InputBegan
-		if type(signal) == "table" and type(signal.Connect) == "function" then
+		if signal ~= nil and type(signal.Connect) == "function" then
 			connect(signal, function()
 				self.drag.candidate = true
 			end)
@@ -22203,7 +22309,7 @@ function Window.new(context)
 		return nil
 	end
 
-	if type(userInput) == "table" then
+	if userInput ~= nil then
 		connect(userInput.InputBegan, function(input)
 			if self.drag.active or self.destroyed then
 				return
@@ -22314,6 +22420,7 @@ Luhub.VERSION = VERSION
 
 function Luhub.buildUI(context)
 	local ui = {}
+	context.ui = ui
 
 	local theme = ThemeManager.new(context)
 	ui.theme = theme
@@ -22353,7 +22460,6 @@ function Luhub.buildUI(context)
 	window:SetTitle("Luhub")
 	window:SetVersion(VERSION)
 
-	context.ui = ui
 	return ui
 end
 
@@ -22475,22 +22581,35 @@ function Luhub.start(options)
 		Luhub.buildUI(context)
 
 		local window = context.ui.window
-		local player = services.LocalPlayer
-		if player ~= nil then
-			local ok, playerGui = pcall(function()
-				return player.PlayerGui
-			end)
-			if ok and playerGui ~= nil then
-				pcall(function()
-					window:Mount(playerGui)
-				end)
-			end
+		if window == nil then
+			error("UI startup failed: Window could not be created")
+		end
+		local player = services.LocalPlayer or (context.services and context.services.LocalPlayer)
+		if player == nil then
+			error("UI startup failed: LocalPlayer is unavailable; run from a LocalScript")
+		end
+		local ok, playerGui = pcall(function()
+			return player:FindFirstChildOfClass("PlayerGui") or player:WaitForChild("PlayerGui", 10)
+		end)
+		if not ok or playerGui == nil then
+			error("UI startup failed: PlayerGui is unavailable")
+		end
+		local mounted, mountError = window:Mount(playerGui)
+		if not mounted then
+			error("UI startup failed: " .. tostring(mountError))
 		end
 
-		window:Open()
+		if not window:Open() then
+			error("UI startup failed: Window could not be opened")
+		end
 
-		if type(context.ui.navigation.Select) == "function" then
-			pcall(context.ui.navigation.Select, context.ui.navigation, "dashboard")
+		local navigation = context.ui.navigation
+		if type(navigation) ~= "table" or type(navigation.Select) ~= "function" then
+			error("UI startup failed: Navigation could not be created")
+		end
+		local selected = navigation:Select("dashboard")
+		if not selected then
+			error("UI startup failed: dashboard navigation could not be selected")
 		end
 
 		if context.config and context.config.Get and context.config:Get("notifications.enabled") then
@@ -22808,7 +22927,7 @@ end
 local function findWeaponName(context)
 	local services = context and context.services
 	local player = services and services.LocalPlayer
-	if player == nil and services and type(services.Players) == "table" then
+	if player == nil and services and services.Players ~= nil then
 		local ok, value = pcall(function()
 			return services.Players.LocalPlayer
 		end)
@@ -23970,7 +24089,7 @@ end
 local function playerGui(context)
 	local services = context and context.services
 	local player = services and services.LocalPlayer
-	if player == nil and services and type(services.Players) == "table" then
+	if player == nil and services and services.Players ~= nil then
 		local ok, value = pcall(function()
 			return services.Players.LocalPlayer
 		end)
@@ -24424,7 +24543,7 @@ end
 local function healthFromCharacter(context)
 	local services = context and context.services
 	local player = services and services.LocalPlayer
-	if player == nil and services and type(services.Players) == "table" then
+	if player == nil and services and services.Players ~= nil then
 		local ok, value = pcall(function()
 			return services.Players.LocalPlayer
 		end)
@@ -26044,7 +26163,7 @@ end
 local function getPlayer(context)
 	local services = context and context.services
 	local player = services and services.LocalPlayer
-	if player == nil and services and type(services.Players) == "table" then
+	if player == nil and services and services.Players ~= nil then
 		local ok, value = pcall(function()
 			return services.Players.LocalPlayer
 		end)
@@ -26160,7 +26279,7 @@ function WeaponDetector.new(...)
 		if self.autoTick and self.connection == nil then
 			local services = self.context and self.context.services
 			local runService = services and services.RunService
-			local signal = type(runService) == "table" and (runService.Heartbeat or runService.RenderStepped or runService.Stepped) or nil
+			local signal = runService ~= nil and (runService.Heartbeat or runService.RenderStepped or runService.Stepped) or nil
 			if signal ~= nil then
 				self.connection = call(self.context and self.context.events and call(self.context.events, "ForModule", "Skills"), "Connect", signal, function()
 					self:Scan()
@@ -26370,7 +26489,7 @@ end
 local function playerGui(context)
 	local services = context and context.services
 	local player = services and services.LocalPlayer
-	if player == nil and services and type(services.Players) == "table" then
+	if player == nil and services and services.Players ~= nil then
 		local ok, value = pcall(function()
 			return services.Players.LocalPlayer
 		end)
@@ -27739,11 +27858,11 @@ local function paint(instance, color, transparency)
 end
 
 local function connect(signal, callback)
-	if type(signal) ~= "table" or type(signal.Connect) ~= "function" then
+	if signal == nil or type(signal.Connect) ~= "function" then
 		return nil
 	end
 	local ok, connection = pcall(signal.Connect, signal, callback)
-	if ok and type(connection) == "table" and type(connection.Disconnect) == "function" then
+	if ok and connection ~= nil and type(connection.Disconnect) == "function" then
 		return connection
 	end
 	return nil
@@ -27753,20 +27872,29 @@ local function axis(value, name)
 	if type(value) == "number" then
 		return value
 	end
-	if type(value) ~= "table" then
+	if value == nil then
 		return nil
 	end
-	local component = value[name]
+	local ok, component = pcall(function()
+		return value[name]
+	end)
+	if not ok then
+		return nil
+	end
 	if type(component) == "number" then
 		return component
 	end
-	if type(component) == "table" then
-		if type(component.Offset) == "number" then
-			return component.Offset
-		end
-		if type(component.Scale) == "number" then
-			return component.Scale
-		end
+	local okOffset, offset = pcall(function()
+		return component.Offset
+	end)
+	if okOffset and type(offset) == "number" then
+		return offset
+	end
+	local okScale, scale = pcall(function()
+		return component.Scale
+	end)
+	if okScale and type(scale) == "number" then
+		return scale
 	end
 	return nil
 end
@@ -27919,7 +28047,7 @@ function ScrollContainer.new(parent, opts)
 			end
 		end
 		table.clear(connections)
-		if type(root) == "table" and type(root.Destroy) == "function" then
+		if root ~= nil and type(root.Destroy) == "function" then
 			pcall(root.Destroy, root)
 		end
 	end
@@ -27929,23 +28057,24 @@ function ScrollContainer.new(parent, opts)
 	end
 
 	local function handleInput(input)
-		if destroyed or type(input) ~= "table" then
+		if destroyed or input == nil then
 			return
 		end
 		local inputType = input.UserInputType
 		local wheel = inputType == "MouseWheel"
-		if type(Enum) == "table" and type(Enum.UserInputType) == "table" then
-			if inputType == Enum.UserInputType.MouseWheel then
-				wheel = true
-			end
+		local okEnum, mouseWheel = pcall(function()
+			return Enum.UserInputType.MouseWheel
+		end)
+		if okEnum and inputType == mouseWheel then
+			wheel = true
 		end
 		if not wheel then
 			return
 		end
 		local position = input.Position
-		local delta = type(position) == "table" and position.Z or nil
-		if type(delta) ~= "number" and type(input.Delta) == "table" then
-			delta = input.Delta.Z
+		local delta = read(position, "Z")
+		if type(delta) ~= "number" then
+			delta = read(read(input, "Delta"), "Z")
 		end
 		if type(delta) ~= "number" or delta == 0 then
 			return

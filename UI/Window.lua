@@ -90,13 +90,10 @@ local function getProp(instance, property)
 end
 
 local function enumValue(groupName, name)
-	if type(Enum) == "table" and type(Enum[groupName]) == "table" then
-		local value = Enum[groupName][name]
-		if value ~= nil then
-			return value
-		end
-	end
-	return name
+	local ok, value = pcall(function()
+		return Enum[groupName][name]
+	end)
+	return ok and value or nil
 end
 
 local function readPart(value, path, fallback)
@@ -144,7 +141,7 @@ function Window.new(context)
 	end
 
 	local function connect(signal, callback)
-		if type(signal) ~= "table" or type(signal.Connect) ~= "function" then
+		if signal == nil or type(signal.Connect) ~= "function" then
 			return nil
 		end
 		local ok, connection = pcall(signal.Connect, signal, callback)
@@ -191,6 +188,16 @@ function Window.new(context)
 		end
 		self.width = math.floor((portrait and 420 or 900) * scale)
 		self.height = math.floor((portrait and 640 or 560) * scale)
+		if type(mobile) == "table" then
+			local viewportWidth = tonumber(mobile.width)
+			local viewportHeight = tonumber(mobile.height)
+			if viewportWidth and viewportWidth > 0 then
+				self.width = math.min(self.width, math.max(1, math.floor(viewportWidth - 32)))
+			end
+			if viewportHeight and viewportHeight > 0 then
+				self.height = math.min(self.height, math.max(1, math.floor(viewportHeight - 32)))
+			end
+		end
 		local sidebarWidth = math.floor((portrait and 150 or 200) * scale)
 		local headerHeight = math.floor(56 * scale)
 		local mainHeight = self.minimized and headerHeight or self.height
@@ -214,7 +221,7 @@ function Window.new(context)
 
 	function self:Mount(parent)
 		if self.destroyed then
-			return self
+			return false, "window has been destroyed"
 		end
 		if parent == nil then
 			local services = context.services
@@ -228,10 +235,19 @@ function Window.new(context)
 				end
 			end
 		end
-		if parent ~= nil then
-			setProp(self.screenGui, "Parent", parent)
+		if self.screenGui == nil then
+			return false, "ScreenGui could not be created"
 		end
-		return self
+		if parent == nil then
+			return false, "PlayerGui parent is unavailable"
+		end
+		local ok, err = pcall(function()
+			self.screenGui.Parent = parent
+		end)
+		if not ok then
+			return false, "could not mount ScreenGui: " .. tostring(err)
+		end
+		return true
 	end
 
 	function self:GetScreenGui()
@@ -370,7 +386,11 @@ function Window.new(context)
 		setProp(self.screenGui, "Name", "Luhub")
 		setProp(self.screenGui, "ResetOnSpawn", false)
 		setProp(self.screenGui, "IgnoreGuiInset", true)
-		setProp(self.screenGui, "ZIndex", 1)
+		setProp(self.screenGui, "DisplayOrder", 10)
+		local zIndexBehavior = enumValue("ZIndexBehavior", "Sibling")
+		if zIndexBehavior ~= nil then
+			setProp(self.screenGui, "ZIndexBehavior", zIndexBehavior)
+		end
 	end
 
 	self.mainFrame = track(create("Frame"))
@@ -444,7 +464,7 @@ function Window.new(context)
 			self:Close()
 			local notifications = context.notifications
 			if type(notifications) == "table" and type(notifications.Info) == "function" then
-				pcall(notifications.Info, notifications, "Luhub hidden", "The interface is hidden. Use the executor to reopen Luhub.")
+				pcall(notifications.Info, notifications, "Luhub hidden", "The interface is hidden.")
 			end
 			local candidates = {
 				context.onClose,
@@ -472,7 +492,7 @@ function Window.new(context)
 	local headerHasInput = false
 	if headerFrame ~= nil then
 		local signal = headerFrame.InputBegan
-		if type(signal) == "table" and type(signal.Connect) == "function" then
+		if signal ~= nil and type(signal.Connect) == "function" then
 			connect(signal, function()
 				self.drag.candidate = true
 			end)
@@ -490,7 +510,7 @@ function Window.new(context)
 		return nil
 	end
 
-	if type(userInput) == "table" then
+	if userInput ~= nil then
 		connect(userInput.InputBegan, function(input)
 			if self.drag.active or self.destroyed then
 				return

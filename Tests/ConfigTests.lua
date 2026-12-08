@@ -58,6 +58,5 @@ check(type(payload) == "string", "export JSON")
 local imported = cmMod.new({ logger = Logger.new("t",{silent=true}), storage = storage, defaults = defaults, schema = schema, version = 6 })
 local ok6 = imported:Import(payload, { save = false })
 check(ok6, "import valid")
-print("
-CONFIG TESTS passed=" .. passed .. " failed=" .. failed)
+print("\nCONFIG TESTS passed=" .. passed .. " failed=" .. failed)
 os.exit(failed > 0 and 1 or 0)

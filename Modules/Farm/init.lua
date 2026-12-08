@@ -617,8 +617,8 @@ local function connectSignals()
 	end
 	local services = context.services
 	local runService = type(services) == "table" and services.RunService or nil
-	local stepped = type(runService) == "table" and runService.Stepped or nil
-	if type(stepped) == "table" and type(stepped.Connect) == "function" then
+	local stepped = runService ~= nil and runService.Stepped or nil
+	if stepped ~= nil and type(stepped.Connect) == "function" then
 		local callback = function()
 			if not enabled or configValue("farm.autoRefresh") ~= true then
 				return
@@ -647,7 +647,7 @@ local function connectSignals()
 	local config = context.config
 	if type(config) == "table" and type(config.Subscribe) == "function" then
 		local ok, connection = pcall(config.Subscribe, config, "farm", onConfigChanged)
-		if ok and type(connection) == "table" and type(connection.Disconnect) == "function" then
+		if ok and connection ~= nil and type(connection.Disconnect) == "function" then
 			configConnection = connection
 			if type(context.cleanup) == "table" and type(context.cleanup.TrackConnection) == "function" then
 				pcall(context.cleanup.TrackConnection, context.cleanup, moduleName, connection)

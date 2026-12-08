@@ -4,10 +4,36 @@
 
 | Tool | Status | Config File | Notes |
 |------|--------|-------------|-------|
-| Luau | Available | — | Syntax checking via `luau <file>` |
-| Rojo | Available | `default.project.json` | Sync to Roblox Studio |
-| Selene | Available | `selene.toml` | Linting |
-| StyLua | Available | `stylua.toml` | Formatting |
+| Luau compiler | Built for this audit | — | Production/test sources, entrypoints, and the generated bundle compile |
+| Lua 5.4 | Available | — | Runs the canonical bundle generator |
+| Rojo | Not installed | `default.project.json` | Project tree corrected; `rojo build` not run |
+| Selene | Not installed | `selene.toml` | Lint not run |
+| StyLua | Not installed | `stylua.toml` | Formatter not run |
+
+## Runtime Compatibility Audit
+
+| Area | Finding | Resolution / status |
+|------|---------|---------------------|
+| Startup | `StandaloneMain.lua` rejected Roblox's `game` DataModel by requiring `type(game) == "table"`; its bootstrap result tuple was also unpacked in the wrong order. | The LocalScript now delegates to `Main.start()` and reports returned startup errors. |
+| ScreenGui | The window wrote unsupported `ScreenGui.ZIndex` and `Mount()` silently succeeded without a parent. | Uses valid `DisplayOrder` / `ZIndexBehavior`; missing or failed mounting returns an explicit error. |
+| Signals / Instances | UI, event, and cleanup paths required signals, connections, or Instances to be Lua tables; Roblox engine values are userdata-like and were dropped. | Connection and cleanup paths now validate methods rather than representation. |
+| Mobile / input | Viewport, touch, and input handlers rejected engine objects and vector values as non-tables. | Reads engine properties safely and handles CurrentCamera viewport and InputObject values. |
+| Enums | Several GUI enum properties were assigned strings or guarded by representation checks. | Uses actual Roblox enum values when available. |
+| Source / bundle | Rojo pointed to a nonexistent `src/Main.lua`; the legacy build script could emit an incomplete inline file. | Project tree maps the actual files; `Build/build.lua` delegates to dependency-validating `Build/bundle.lua`. |
+| Runtime APIs | No executor-only, remote-code-loading, or third-party game automation API was found in production Lua source. | Uses Roblox Studio / owned-experience APIs only. |
+
+### API classification
+
+| Class | APIs / dependencies | Runtime boundary |
+|-------|--------------------|-----------------|
+| Standard Roblox client APIs | `game:GetService`, `Instance.new`, `Player:WaitForChild`, `RBXScriptSignal:Connect`, `RBXScriptConnection:Disconnect`, `ScreenGui.DisplayOrder` / `ZIndexBehavior`, `Camera.ViewportSize`, `UserInputService.TouchEnabled` / input signals, `TweenService:Create`, `task.defer` | Verified against Roblox Creator API references; these require a Roblox client, not standalone Lua. |
+| Client-only | `Players.LocalPlayer`, `PlayerGui` | Must start from a `LocalScript`; startup now reports missing player/gui instead of silently opening an unparented ScreenGui. |
+| Configuration-dependent | `HttpService` JSON codec; published `rbxassetid://` images | JSON is used locally; no remote-code fetching. Images need Studio import/publish and configured IDs; color fallbacks remain. |
+| Not supported by this environment | `game`, `Instance`, GUI rendering, touch emulation | Cannot be exercised in the local Luau CLI; Studio smoke test remains required. |
+
+**Validation boundary:** source and bundle checks do not substitute for running the
+LocalScript in Roblox Studio. Client UI, device emulation, and live engine behavior
+remain pending Studio verification; do not treat this audit as a runtime certification.
 
 ## Module Status
 
@@ -103,15 +129,17 @@ them in Settings or directly in config under `assets.menu` and
 
 | Script | File | Purpose |
 |--------|------|---------|
-| Build | Build/build.lua | Single-file bundle generator |
+| Build | Build/bundle.lua | Canonical dependency-checking bundle generator |
+| Compatibility wrapper | Build/build.lua | Delegates to the canonical bundle generator |
 | Build README | Build/README.md | Build instructions |
 
 ## Entry Points
 
 | Entry Point | File | Use Case |
 |-------------|------|----------|
-| Main.lua | Main.lua | Rojo-based development (script.Parent-relative requires) |
-| StandaloneMain.lua | StandaloneMain.lua | Roblox Studio standalone (no Rojo required) |
+| Main.lua | Main.lua | Shared ModuleScript entry point |
+| StandaloneMain.lua | StandaloneMain.lua | Rojo-mapped LocalScript that starts Main |
+| Studio UI smoke test | Tests/StudioUIDemo.client.lua | Starts UI without feature modules for Studio verification |
 
 ## Test Files
 
@@ -120,20 +148,25 @@ them in Settings or directly in config under `assets.menu` and
 | Module Tests | Tests/ModuleTests.lua | Lifecycle: registration, init, enable/disable, destroy, error handling |
 | Config Tests | Tests/ConfigTests.lua | Save, load, invalid JSON, missing values, migration |
 | Data Tests | Tests/DataTests.lua | Quest lookup, sea filtering, database expansion |
-| UI Tests | Tests/UITests.lua | Navigation, toggle, slider, modal, notification, mobile |
+| UI Tests | Tests/UITests.lua | Mock UI interactions, navigation, mount/open, mobile layout |
+| Studio UI Demo | Tests/StudioUIDemo.client.lua | Real PlayerGui mount and dashboard selection smoke test |
 | Cleanup Tests | Tests/CleanupTests.lua | Instance cleanup, connection cleanup, task cleanup |
 
 ## Known Issues
 
-1. **Asset IDs not configured**: The menu and background images require
+1. **Studio runtime validation pending**: The Studio UI smoke test is present but
+   has not been run in Roblox Studio. This audit does not certify live runtime or
+   mobile behavior.
+
+2. **Asset IDs not configured**: The menu and background images require
    `rbxassetid://` values in configuration. Without them, solid-color fallbacks
    are used.
 
-2. **Standalone Luau CLI limitations**: The standalone Luau interpreter lacks
-   `io`, `game`, `Instance`, and `task` globals. Tests using `io.open` cannot
-   run in standalone mode; use Roblox Studio for runtime testing.
+3. **Local test harness limitation**: `Tests/UITests.lua` uses `io.open` to load
+   source files, which the built Luau CLI does not expose. The file compiles, but
+   use the Studio smoke test for engine-backed initialization.
 
-3. **Unverified game data**: All NPC, enemy, quest, weapon, and fruit data is
+4. **Unverified game data**: All NPC, enemy, quest, weapon, and fruit data is
    community-estimated and marked `verified = false`. Do not treat as factual
    game data.
 
@@ -145,6 +178,8 @@ them in Settings or directly in config under `assets.menu` and
   Diagnostics/init.lua**: Added missing `udim2` helper function; `UDim2.new`
   calls for Label position now resolve correctly.
 - All 6 files with undefined `udim2`/`udim` global references fixed.
+- **Tests/DataTests.lua, Tests/CleanupTests.lua, Tests/ConfigTests.lua**:
+  Fixed malformed newline string literals that prevented Luau compilation.
 
 ## Next Steps
 
