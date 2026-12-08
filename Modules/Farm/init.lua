@@ -677,6 +677,9 @@ function Farm.Init(context)
 	npcDatabase = NPCDatabase.new(context)
 	enemyDatabase = EnemyDatabase.new(context)
 	seaManager = SeaManager.new(context)
+	questTracker = QuestTracker.new(context)
+	progressTracker = ProgressTracker.new(context)
+	farmSettings = FarmSettings.new(context)
 	buildUI()
 	initialized = true
 	return true

@@ -6,16 +6,27 @@ The canonical development format is multi-file. Load `Main.lua` as a
 `LocalScript` in Roblox Studio with Rojo, or run directly in a Luau
 environment with the appropriate global stubs.
 
-## Single-File Bundle (Optional)
+## Single-File Bundle
 
-A single-file release bundle can be generated after the modules work
-independently:
+Generate a self-contained LocalScript bundle from every Lua source file under
+`Core/`, `UI/`, `Modules/`, and `Data/`, plus `Main.lua`:
 
 ```bash
-luau Build/build.lua . Main.lua Build/luhub_release.lua
+lua5.4 Build/bundle.lua . dist/Luhub-Standalone.lua
 ```
 
-The bundle inlines all `require(script.Parent.X)` calls into `Main.lua`.
+The builder resolves and checks internal `require(script.Parent...)` paths,
+embeds the modules in isolated cached factories, checks for dependency cycles,
+and writes `dist/BUILD_REPORT.md`. If `luau-compile` is installed, it also
+validates the generated bundle's Luau syntax. The original modular source is
+left unchanged by the build.
+
+The PNGs in `Assets/Images/` are not executable source and cannot be embedded as
+Roblox image assets. Import them in Roblox Studio and use their published
+`rbxassetid://` values in configuration.
+
+GitHub Actions rebuilds and commits the bundle when source files change on
+`main`. Runtime/UI initialization still needs to be tested in Roblox Studio.
 
 ## Toolchain
 

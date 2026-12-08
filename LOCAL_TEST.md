@@ -34,7 +34,7 @@ Menu opens without errors. No console errors related to Luhub startup.
 1. Click each sidebar tab: Dashboard, Home, Farm, Quest, Sea, PvP, Skills, Weapons, Fruits, Visuals, Performance, Movement, Server, Profiles, Settings, Diagnostics
 2. Click Minimize (-) button
 3. Click Close (x) button
-4. Reopen the menu (via executor or studio command bar)
+4. Reopen the menu using the Studio command bar or the experience's UI
 
 ### Verify
 - [ ] Each tab switches content without errors

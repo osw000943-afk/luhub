@@ -93,16 +93,16 @@ function Luhub.buildUI(context)
 end
 
 local MODULE_SPECS = {
-	{ name = "Dashboard", module = Dashboard, tabId = "dashboard", priority = 10 },
+	{ name = "Dashboard", module = Dashboard, tabId = "dashboard", priority = 10, convention = "static" },
 	{ name = "Home", module = Home, tabId = "home", priority = 20 },
-	{ name = "Farm", module = Farm, tabId = "farm", priority = 30 },
+	{ name = "Farm", module = Farm, tabId = "farm", priority = 30, convention = "static" },
 	{ name = "Quest", module = Quest, tabId = "quest", priority = 40 },
 	{ name = "Sea", module = Sea, tabId = "sea", priority = 50 },
-	{ name = "PvP", module = PvP, tabId = "pvp", priority = 60 },
-	{ name = "Skills", module = Skills, tabId = "skills", priority = 70 },
+	{ name = "PvP", module = PvP, tabId = "pvp", priority = 60, convention = "static" },
+	{ name = "Skills", module = Skills, tabId = "skills", priority = 70, convention = "static" },
 	{ name = "Weapons", module = Weapons, tabId = "weapons", priority = 80 },
 	{ name = "Fruits", module = Fruits, tabId = "fruits", priority = 90 },
-	{ name = "Visuals", module = Visuals, tabId = "visuals", priority = 100 },
+	{ name = "Visuals", module = Visuals, tabId = "visuals", priority = 100, convention = "static" },
 	{ name = "Performance", module = Performance, tabId = "performance", priority = 110 },
 	{ name = "Movement", module = Movement, tabId = "movement", priority = 120 },
 	{ name = "Server", module = Server, tabId = "server", priority = 130 },
@@ -110,6 +110,61 @@ local MODULE_SPECS = {
 	{ name = "Settings", module = Settings, tabId = "settings", priority = 150 },
 	{ name = "Diagnostics", module = Diagnostics, tabId = "diagnostics", priority = 160 },
 }
+
+local function asLifecycleModule(module, name, convention)
+	if type(module) ~= "table" then
+		return module
+	end
+
+	if type(module.new) ~= "function" then
+		if convention ~= "static" then
+			return module
+		end
+		return {
+			Init = function(_, context) return module.Init(context) end,
+			Enable = function() return module.Enable() end,
+			Disable = function() return module.Disable() end,
+			Destroy = function() return module.Destroy() end,
+			GetStatus = function() return module.GetStatus() end,
+		}
+	end
+
+	local instance
+	local adapter = {}
+	function adapter:Init(context)
+		instance = module.new(context)
+		if type(instance) ~= "table" then
+			instance = nil
+			return false, name .. " constructor did not return a module"
+		end
+		for _, method in ipairs({ "Init", "Enable", "Disable", "Destroy", "GetStatus" }) do
+			if type(instance[method]) ~= "function" then
+				instance = nil
+				return false, name .. " instance is missing " .. method .. "()"
+			end
+		end
+		return instance:Init()
+	end
+	function adapter:Enable(...)
+		if not instance then return false, name .. " is not initialized" end
+		return instance:Enable(...)
+	end
+	function adapter:Disable(...)
+		if not instance then return false, name .. " is not initialized" end
+		return instance:Disable(...)
+	end
+	function adapter:Destroy(...)
+		if not instance then return true end
+		return instance:Destroy(...)
+	end
+	function adapter:GetStatus()
+		if not instance then
+			return { name = name, initialised = false, enabled = false, destroyed = false }
+		end
+		return instance:GetStatus()
+	end
+	return adapter
+end
 
 function Luhub.start(options)
 	options = options or {}
@@ -146,7 +201,7 @@ function Luhub.start(options)
 		if spec.priority then settings.priority = spec.priority end
 		table.insert(specsForBootstrap, {
 			name = spec.name,
-			module = spec.module,
+			module = asLifecycleModule(spec.module, spec.name, spec.convention),
 			settings = settings,
 		})
 	end
@@ -189,7 +244,7 @@ function Luhub.start(options)
 		autoEnableModules = options.autoEnableModules ~= false,
 	})
 
-	local ok, context, errors = bootstrap:Start()
+	local context, ok, errors = bootstrap:Start()
 
 	return {
 		context = context,
